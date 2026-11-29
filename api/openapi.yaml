@@ -1,0 +1,600 @@
+openapi: 3.1.0
+info:
+  title: Wrapeo Core
+  version: 0.1.0
+servers:
+  - url: http://127.0.0.1:8080
+security:
+  - installationToken: []
+paths:
+  /v1/procedures:
+    get:
+      operationId: findProcedures
+      summary: Search the catalog of active procedure versions
+      description: |
+        Searches the slug and the active manifest description by words.
+        Exact slugs come first, then literal word matches, then matches using English stems.
+        Within each group, more matching slug terms rank higher, and ties sort by slug.
+        With hybrid search enabled, candidates above the configured cosine threshold are
+        combined with lexical results using Reciprocal Rank Fusion.
+        Exact slugs bypass the embedding provider. An unavailable provider or unfinished
+        indexing falls back to lexical search. The response format is the same in both modes.
+        Returns at most 50 results, or an empty array when nothing matches.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: One UTF-8 query with 1–256 characters after trimming, without NUL.
+          schema:
+            type: string
+          example: supplied name
+      responses:
+        '200':
+          description: Ranked active versions.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items:
+                  $ref: '#/components/schemas/SearchResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/procedures/{slug}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: publishProcedureVersion
+      summary: Publish a first version or a candidate for an existing procedure
+      description: The first version becomes active. With parent_version_id set, the parent must belong to the same slug and the new version is a candidate. Replaying the same package for the same parent returns the existing version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Publication'
+            example:
+              manifest:
+                slug: hello
+                description: Greet the supplied name
+                format_version: 1
+                runtime: node26-esm
+                input_schema:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                  required: [name]
+                output_schema:
+                  type: string
+              source: |
+                export async function run(input) {
+                  return `Hello, ${input.name}!`;
+                }
+      responses:
+        '201':
+          description: The new version was published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        '200':
+          description: The package was already published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/VersionNotFound'
+        '409':
+          description: The procedure already has a different first version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: The request exceeded 8 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Package validation failed, including when the manifest slug differs from the path slug.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/procedures/{slug}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: version
+        in: path
+        required: true
+        schema:
+          oneOf:
+            - const: active
+            - type: string
+              format: uuid
+    get:
+      operationId: getProcedureVersion
+      summary: Export a procedure package by active alias or version ID
+      responses:
+        '200':
+          description: The exported files and the concrete version identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Export'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The procedure or the requested version was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/procedures/{slug}/active:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    put:
+      operationId: activateProcedureVersion
+      summary: Set the active version if the expected version is still active
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Activation'
+      responses:
+        '200':
+          description: The newly selected active version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/VersionNotFound'
+        '409':
+          description: The active version differs from expected_version_id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/RunRequestTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/runs:
+    get:
+      operationId: listRuns
+      summary: List journal entries across every version of a procedure
+      description: Results sort by started_at and then run_id, both descending. Use inspectRun to read the input and output of an entry.
+      parameters:
+        - name: procedure
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Slug'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          description: The opaque next_cursor from an earlier page for the same procedure.
+          schema:
+            type: string
+            maxLength: 256
+      responses:
+        '200':
+          description: A page of run summaries. The final page omits next_cursor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The procedure was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: registerRun
+      summary: Register a local run for a concrete procedure version
+      description: The input is validated against the version before creation. Replaying the same registration returns the current record with HTTP 200. Different registration data for the same run ID returns HTTP 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunRegistration'
+      responses:
+        '200':
+          $ref: '#/components/responses/RunRecord'
+        '201':
+          $ref: '#/components/responses/RunRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '409':
+          $ref: '#/components/responses/RunConflict'
+        '413':
+          $ref: '#/components/responses/RunRequestTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidRunValue'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/runs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RunID'
+    get:
+      operationId: inspectRun
+      summary: Read the journal record of a run
+      description: An unfinished run past its deadline is reported as unknown with error code deadline_exceeded and no finished_at. A late result can complete it.
+      responses:
+        '200':
+          $ref: '#/components/responses/RunRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/runs/{id}/result:
+    parameters:
+      - $ref: '#/components/parameters/RunID'
+    put:
+      operationId: finishRun
+      summary: Record a final result for a registered run
+      description: An unfinished run accepts a result even after its deadline. A success is validated against the pinned version's output schema. Validation errors leave the run open for a corrected result. Replaying an identical recorded result returns the same record, including finished_at.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunResult'
+      responses:
+        '200':
+          $ref: '#/components/responses/RunRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '409':
+          $ref: '#/components/responses/RunConflict'
+        '413':
+          $ref: '#/components/responses/RunRequestTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidRunValue'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    installationToken:
+      type: http
+      scheme: bearer
+  parameters:
+    RunID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Slug'
+  schemas:
+    RunValue:
+      description: A JSON value of at most 1 MiB, including on canonicalization. Strings cannot contain NUL, numbers must retain their value, and object keys must be unique.
+    RunRegistration:
+      type: object
+      additionalProperties: false
+      required: [run_id, version_id, executor_kind, input, timeout_ms]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        executor_kind:
+          const: local
+        input:
+          $ref: '#/components/schemas/RunValue'
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 300000
+    RunError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: Machine-readable error code of at most 64 UTF-8 bytes.
+        message:
+          type: string
+          minLength: 1
+          description: Diagnostic of at most 512 UTF-8 bytes.
+    RunResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [status, output]
+          properties:
+            status:
+              const: succeeded
+            output:
+              $ref: '#/components/schemas/RunValue'
+        - type: object
+          additionalProperties: false
+          required: [status, error]
+          properties:
+            status:
+              enum: [failed, unknown]
+            error:
+              $ref: '#/components/schemas/RunError'
+    RunSummary:
+      type: object
+      required: [run_id, version_id, executor_kind, status, started_at, deadline_at]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        executor_kind:
+          const: local
+        status:
+          enum: [running, succeeded, failed, unknown]
+        error:
+          $ref: '#/components/schemas/RunError'
+        started_at:
+          type: string
+          format: date-time
+        deadline_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+    RunRecord:
+      allOf:
+        - $ref: '#/components/schemas/RunSummary'
+        - type: object
+          required: [input]
+          properties:
+            input:
+              $ref: '#/components/schemas/RunValue'
+            output:
+              $ref: '#/components/schemas/RunValue'
+    RunPage:
+      type: object
+      additionalProperties: false
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RunSummary'
+        next_cursor:
+          type: string
+          maxLength: 256
+    SearchResult:
+      type: object
+      required: [slug, description, version_id]
+      properties:
+        slug:
+          $ref: '#/components/schemas/Slug'
+        description:
+          type: string
+          maxLength: 240
+          description: The first 240 characters of the active version's description.
+        version_id:
+          type: string
+          format: uuid
+    Slug:
+      type: string
+      maxLength: 63
+      pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+    Manifest:
+      type: object
+      description: |
+        The wrapeo.json file, up to 1 MiB in RFC 8785 canonical form.
+        Publication requires canonicalization to preserve every numeric value exactly.
+        Exports use canonical form and preserve additional fields.
+        Exports of older manifests that would lose precision retain the stored numeric values.
+      required: [slug, description, format_version, runtime, input_schema, output_schema]
+      properties:
+        slug:
+          $ref: '#/components/schemas/Slug'
+        description:
+          type: string
+          minLength: 1
+        format_version:
+          type: integer
+          const: 1
+        runtime:
+          const: node26-esm
+        input_schema:
+          $ref: '#/components/schemas/ProcedureSchema'
+        output_schema:
+          $ref: '#/components/schemas/ProcedureSchema'
+        required_env:
+          type: array
+          uniqueItems: true
+          description: Names for local execution. Core credential names and the OTEL_EXPORTER_OTLP_ prefix are reserved regardless of case.
+          items:
+            type: string
+            pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
+            not:
+              anyOf:
+                - enum: [WRAPEO_TOKEN, WRAPEO_DATABASE_URL, WRAPEO_POSTGRES_PASSWORD, WRAPEO_EMBEDDING_API_KEY, PGPASSWORD, POSTGRES_PASSWORD]
+                - pattern: '^[Oo][Tt][Ee][Ll]_[Ee][Xx][Pp][Oo][Rr][Tt][Ee][Rr]_[Oo][Tt][Ll][Pp]_'
+    ProcedureSchema:
+      description: A self-contained JSON Schema. Draft 2020-12 is the default when $schema is absent.
+      type: [object, boolean]
+    Publication:
+      type: object
+      additionalProperties: false
+      required: [manifest, source]
+      properties:
+        manifest:
+          $ref: '#/components/schemas/Manifest'
+        source:
+          $ref: '#/components/schemas/Source'
+        parent_version_id:
+          type: [string, 'null']
+          format: uuid
+          description: Omit or set to null for the first version. A candidate must name a parent from the same procedure.
+    Activation:
+      type: object
+      additionalProperties: false
+      required: [version_id, expected_version_id]
+      properties:
+        version_id:
+          type: string
+          format: uuid
+        expected_version_id:
+          type: string
+          format: uuid
+    Source:
+      type: string
+      description: Exact UTF-8 content of main.mjs, up to 1 MiB, without a NUL character.
+      minLength: 1
+    Version:
+      type: object
+      required: [version_id, content_digest]
+      properties:
+        version_id:
+          type: string
+          format: uuid
+        content_digest:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Lowercase hex SHA-256 of the RFC 8785 manifest followed by the source bytes. Each part starts with its byte length as an unsigned 64-bit big-endian integer.
+    Export:
+      allOf:
+        - $ref: '#/components/schemas/Version'
+        - type: object
+          required: [manifest, source]
+          properties:
+            manifest:
+              $ref: '#/components/schemas/Manifest'
+            source:
+              $ref: '#/components/schemas/Source'
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+  responses:
+    VersionNotFound:
+      description: The slug or requested version for that slug was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RunRecord:
+      description: Recorded run with its concrete version, input, status and any final result.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunRecord'
+    RunNotFound:
+      description: The run or its requested procedure version was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RunConflict:
+      description: The run ID already has different registration data or a different recorded result.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RunRequestTooLarge:
+      description: The request exceeded 8 MiB.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidRunValue:
+      description: The input, output or result fields failed validation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadRequest:
+      description: The path, query, or request JSON is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: The installation token is missing or invalid.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: 'Bearer realm="wrapeo"'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: Core could not complete the operation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

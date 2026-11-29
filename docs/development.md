@@ -1,0 +1,75 @@
+# Wrapeo codebase guide
+
+The repository builds two Go binaries. `wrapeo-core` serves the HTTP API and stores the procedure catalog and run history in PostgreSQL. `wrapeo` is the client that calls that API and runs procedures in a child Node.js process on the client machine. [Quick start](../README.md#quick-start) · [Architecture diagram](diagrams/wrapeo-overview.drawio)
+
+## Where to start
+
+- [cmd/wrapeo/main.go](../cmd/wrapeo/main.go) parses CLI arguments and dispatches commands. For execution, follow `executeRun` in [cmd/wrapeo/runs.go](../cmd/wrapeo/runs.go). The shared HTTP client lives in [cmd/wrapeo/client.go](../cmd/wrapeo/client.go).
+- [cmd/wrapeo-core/main.go](../cmd/wrapeo-core/main.go) loads settings, applies migrations, selects the search mode, and starts the HTTP server. [http.go](../cmd/wrapeo-core/http.go) registers routes, checks bearer tokens, and handles packages. [runs.go](../cmd/wrapeo-core/runs.go) handles registration and completion. [history.go](../cmd/wrapeo-core/history.go) lists runs.
+- [internal/procedure](../internal/procedure) handles package and JSON Schema validation, canonical JSON, and content digests. [internal/runlog](../internal/runlog) defines run requests, statuses, records, and matching rules for retries.
+- [internal/postgres](../internal/postgres) owns SQL, migrations, and storage operations. [internal/catalog](../internal/catalog) coordinates hybrid search and background indexing. [internal/embedding](../internal/embedding) reads model settings and calls the embeddings API.
+- [internal/runner/runner.go](../internal/runner/runner.go) prepares files and environment variables and starts Node.js. The embedded [runner.mjs](../internal/runner/runner.mjs) loads `main.mjs`, calls `run(input)`, and writes the result to a temporary file. [internal/telemetry](../internal/telemetry) connects CLI and Core traces and handles optional OTLP export.
+
+[OpenAPI](../api/openapi.yaml) defines the external contract. The [integration tests](../integration) build both binaries and exercise their public interfaces against PostgreSQL.
+
+## Follow a request
+
+### Publication and activation
+
+`wrapeo publish DIR` reads the two package files, validates them, and sends `POST /v1/procedures/{slug}/versions`. Core validates the package again before storing it. [store.go](../internal/postgres/store.go) creates a procedure and sets its first active version in one transaction. [versions.go](../internal/postgres/versions.go) checks that a candidate's parent belongs to the same procedure. Republishing the same package for the same parent returns the existing version.
+
+Versions are immutable. The digest covers the canonical manifest and the exact JavaScript source bytes. Reformatting the JSON alone preserves the digest. Before writing a downloaded package, the CLI verifies its slug, version UUID, and digest. Activation changes the active pointer and checks the expected UUID in the same SQL statement. A stale expected version returns HTTP `409`. [Package validation](../internal/procedure/package.go) · [Version storage](../internal/postgres/versions.go)
+
+### Local execution
+
+1. The CLI downloads the active version or an explicitly requested version and pins its `version_id` for the run.
+2. The CLI generates a `run_id` and sends `POST /v1/runs`. Core validates the input against the pinned version's schema and saves a `running` record. The CLI waits for that acknowledgement before starting Node.js.
+3. The runner gives Node.js the JSON input and the declared environment variables. Node.js calls `run(input)` within the configured execution budget. The CLI checks output size and schema, and Core validates successful output before recording it.
+4. The CLI sends the result to `PUT /v1/runs/{id}/result`. A network retry keeps the original run ID and request body. An identical delivery returns the existing record. Different content for that ID returns `409`. Retries only deliver HTTP requests.
+5. Core presents unfinished runs past their deadline as `unknown`. The SQL read query derives this status. An unfinished record can still accept a late result. Once the executor has delivered a terminal outcome, the ordinary retry rules apply.
+
+History includes every version of a procedure. Results sort by `started_at` and then `run_id`, both descending. The cursor includes both values, so equal timestamps remain pageable. `runs` returns summaries, while `inspect` returns the complete input and output. [CLI execution](../cmd/wrapeo/runs.go) · [Run storage](../internal/postgres/runs.go) · [Cursor pagination](../internal/postgres/history.go)
+
+### Search and indexing
+
+`wrapeo find QUERY` calls `GET /v1/procedures?q=...`. The default mode ranks active versions using their slugs and description text in PostgreSQL. In hybrid mode, Core can get a query embedding and merge lexical and vector results by their positions in the two ranked lists. An exact slug, missing ready vectors, or a provider failure routes to lexical search.
+
+The hybrid worker looks for active versions that need vectors for the current model profile. It leases a job in PostgreSQL, calls the model outside the transaction, and updates the job only if it still owns the attempt. The index lives in the same database. Publication and activation continue while the model is unavailable. [Search and rank fusion](../internal/catalog/hybrid.go) · [Indexing worker](../internal/catalog/worker.go)
+
+## Data and startup
+
+- `procedures` stores the slug and the active version pointer.
+- `procedure_versions` stores the package, digest, and optional parent version.
+- `runs` pins each input, result, deadline, and status to a concrete `version_id`.
+- `procedure_embeddings` stores derived vectors and job state by model profile and version in hybrid mode.
+
+Core applies the [base migrations](../internal/postgres/migrations) before opening the HTTP port. It applies the [hybrid migration](../internal/postgres/hybrid) separately after checking that `vector` is available. Add a new migration for a schema change so existing installations receive it at startup.
+
+The HTTP server runs in a goroutine. A `select` waits for the server to exit or the process context to be canceled. On shutdown, Core gives active HTTP requests up to five seconds to finish. In hybrid mode, Core also cancels the worker and waits for it before closing the PostgreSQL pool. [Core startup and shutdown](../cmd/wrapeo-core/main.go)
+
+## Build and test
+
+Run these commands from the repository root with Go 1.27.1.
+
+```sh
+go build ./...
+go test ./...
+```
+
+Integration tests need Node.js 26 and a disposable PostgreSQL database. This example starts PostgreSQL with an automatically assigned local port.
+
+```sh
+test_db="$(docker run --rm -d -p 127.0.0.1::5432 \
+  -e POSTGRES_USER=wrapeo -e POSTGRES_PASSWORD=wrapeo-test -e POSTGRES_DB=wrapeo \
+  postgres:17-alpine)"
+until docker exec "$test_db" pg_isready -h 127.0.0.1 -U wrapeo -d wrapeo; do sleep 1; done
+export WRAPEO_TEST_DATABASE_URL="postgres://wrapeo:wrapeo-test@$(docker port "$test_db" 5432/tcp)/wrapeo?sslmode=disable"
+export WRAPEO_TEST_NODE26="$(command -v node)"
+GOFLAGS=-race GORACE=atexit_sleep_ms=0 go test -race -count=1 -v ./...
+docker stop "$test_db"
+unset WRAPEO_TEST_DATABASE_URL WRAPEO_TEST_NODE26
+```
+
+Tests create separate schemas in the test database. Set `WRAPEO_TEST_HYBRID_DATABASE_URL` to a disposable PostgreSQL database with `vector` installed in `public` to include hybrid tests. CI uses an HTTP stub for embeddings. [CI workflow](../.github/workflows/search.yml) · [Real-model benchmark](operations.md#measure-search-quality)
+
+For an HTTP or CLI change, exercise the affected flow and update [OpenAPI](../api/openapi.yaml). The integration tests cover [publication and export](../integration/stage1_test.go), [search](../integration/stage2_test.go), [execution](../integration/stage3_test.go), [retry behavior](../integration/stage4_test.go), and [versioning and history](../integration/stage5_test.go). CI also runs a [smoke test against a fresh Compose installation](../scripts/smoke.py).

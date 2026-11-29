@@ -1,0 +1,46 @@
+services:
+  core:
+    build:
+      context: .
+      args:
+        WRAPEO_REVISION: ${WRAPEO_REVISION:-unknown}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      WRAPEO_TOKEN: ${WRAPEO_TOKEN:?set WRAPEO_TOKEN}
+      WRAPEO_LISTEN_ADDR: 0.0.0.0:8080
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      PGHOST: postgres
+      PGDATABASE: wrapeo
+      PGUSER: wrapeo
+      PGPASSWORD: ${WRAPEO_POSTGRES_PASSWORD:?set WRAPEO_POSTGRES_PASSWORD}
+      PGSSLMODE: disable
+    ports:
+      - "127.0.0.1:${WRAPEO_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/wrapeo-core", "--check-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: wrapeo
+      POSTGRES_USER: wrapeo
+      POSTGRES_PASSWORD: ${WRAPEO_POSTGRES_PASSWORD:?set WRAPEO_POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "wrapeo", "-d", "wrapeo"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-data:

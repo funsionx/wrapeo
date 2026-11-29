@@ -1,0 +1,104 @@
+name: Wrapeo CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - mode: lexical
+            image: postgres:17-alpine
+          - mode: hybrid
+            image: pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7
+    services:
+      postgres:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_USER: wrapeo
+          POSTGRES_PASSWORD: wrapeo-ci
+          POSTGRES_DB: wrapeo
+        options: >-
+          --health-cmd "pg_isready -h localhost -U wrapeo -d wrapeo"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+        ports:
+          - 5432/tcp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Install vector in the test database
+        if: matrix.mode == 'hybrid'
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec "$POSTGRES_CONTAINER" psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION vector'
+      - name: Run Core and CLI tests
+        env:
+          GOFLAGS: -race
+          GORACE: atexit_sleep_ms=0
+          WRAPEO_TEST_DATABASE_URL: postgres://wrapeo:wrapeo-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/wrapeo?sslmode=disable
+          WRAPEO_TEST_HYBRID_DATABASE_URL: ${{ matrix.mode == 'hybrid' && format('postgres://wrapeo:wrapeo-ci@127.0.0.1:{0}/wrapeo?sslmode=disable', job.services.postgres.ports['5432']) || '' }}
+        run: WRAPEO_TEST_NODE26="$(command -v node)" go test -race -count=1 -v ./...
+
+  package:
+    runs-on: ubuntu-latest
+    needs: postgres
+    env:
+      COMPOSE_PROJECT_NAME: wrapeo-ci
+      WRAPEO_TOKEN: wrapeo-smoke-token
+      WRAPEO_POSTGRES_PASSWORD: wrapeo-smoke-db
+      WRAPEO_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build Core and CLI
+        env:
+          CGO_ENABLED: 0
+        run: |
+          mkdir -p bin
+          go build -trimpath -o bin/wrapeo-core ./cmd/wrapeo-core
+          go build -trimpath -o bin/wrapeo ./cmd/wrapeo
+      - name: Start a fresh Compose installation
+        run: docker compose up --build --wait --wait-timeout 60
+      - name: Validate OpenAPI and exercise the release CLI
+        run: |
+          python -m pip install openapi-spec-validator==0.9.0
+          python scripts/smoke.py --cli bin/wrapeo
+      - name: Package CLI releases and the tested Core image
+        shell: bash
+        run: |
+          ./scripts/build-cli.sh dist "$WRAPEO_REVISION"
+          image="wrapeo-core:$WRAPEO_REVISION"
+          docker image tag "$(docker compose images -q core)" "$image"
+          docker image save "$image" | gzip > "dist/wrapeo-core-$WRAPEO_REVISION-linux-amd64.tar.gz"
+          (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wrapeo-${{ github.sha }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+      - name: Show Core logs on failure
+        if: failure()
+        run: docker compose logs core
+      - name: Remove the test stack
+        if: always()
+        run: docker compose down --volumes

@@ -1,0 +1,211 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+
+	"wrapeo/internal/postgres"
+	"wrapeo/internal/procedure"
+	"wrapeo/internal/telemetry"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type api struct {
+	store postgres.Store
+	find  func(context.Context, string) ([]procedure.SearchResult, error)
+}
+
+func newHandler(store postgres.Store, find func(context.Context, string) ([]procedure.SearchResult, error), token string) http.Handler {
+	api := api{store: store, find: find}
+	mux := http.NewServeMux()
+	route := func(pattern, operation string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, telemetry.Handler("wrapeo.core."+operation, handler))
+	}
+	route("GET /v1/procedures", "search", api.search)
+	route("POST /v1/procedures/{slug}/versions", "publish", api.publish)
+	route("GET /v1/procedures/{slug}/versions/{version}", "export", api.export)
+	route("PUT /v1/procedures/{slug}/active", "activate", api.activate)
+	route("POST /v1/runs", "register_run", api.registerRun)
+	route("GET /v1/runs", "list_runs", api.listRuns)
+	route("PUT /v1/runs/{id}/result", "finish_run", api.finishRun)
+	route("GET /v1/runs/{id}", "inspect_run", api.inspectRun)
+	expected := sha256.Sum256([]byte(token))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme, value, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		provided := sha256.Sum256([]byte(value))
+		if !ok || !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(expected[:], provided[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="wrapeo"`)
+			respondError(w, http.StatusUnauthorized, "invalid installation token")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (a api) search(w http.ResponseWriter, r *http.Request) {
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(params["q"]) != 1 {
+		respondError(w, http.StatusBadRequest, "provide one q search parameter")
+		return
+	}
+	query, err := procedure.ParseSearchQuery(params.Get("q"))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	results, err := a.find(r.Context(), query)
+	if err != nil {
+		internalError(w, "search catalog", err)
+		return
+	}
+	respond(w, http.StatusOK, results)
+}
+
+func (a api) publish(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if !procedure.ValidSlug(slug) {
+		respondError(w, http.StatusBadRequest, "invalid procedure slug")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, procedure.MaxBodyBytes))
+	if err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			respondError(w, http.StatusRequestEntityTooLarge, "package request exceeds 8 MiB")
+			return
+		}
+		respondError(w, http.StatusBadRequest, "could not read package request")
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	var p procedure.Publication
+	if !utf8.Valid(body) || !json.Valid(body) || decoder.Decode(&p) != nil {
+		respondError(w, http.StatusBadRequest, "expected a JSON object with manifest, source and optional parent_version_id")
+		return
+	}
+	if p.ParentVersionID != nil && !procedure.ValidVersionID(*p.ParentVersionID) {
+		respondError(w, http.StatusBadRequest, "parent_version_id must be a UUID")
+		return
+	}
+	manifestSlug, digest, err := p.Validate()
+	if err != nil {
+		respondError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if manifestSlug != slug {
+		respondError(w, http.StatusUnprocessableEntity, "manifest slug must match the URL")
+		return
+	}
+	var version procedure.Version
+	var created bool
+	if p.ParentVersionID == nil {
+		version, created, err = a.store.PublishFirst(r.Context(), slug, digest, p.Package)
+	} else {
+		version, created, err = a.store.PublishCandidate(r.Context(), slug, *p.ParentVersionID, digest, p.Package)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		respondError(w, http.StatusNotFound, "parent version not found for this procedure")
+		return
+	}
+	if errors.Is(err, postgres.ErrAlreadyPublished) {
+		respondError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == "22P05" || pgErr.Code == "22003") {
+			respondError(w, http.StatusUnprocessableEntity, "manifest contains a value that cannot be stored in JSONB")
+			return
+		}
+		internalError(w, "publish package", err)
+		return
+	}
+	if created {
+		respond(w, http.StatusCreated, version)
+		return
+	}
+	respond(w, http.StatusOK, version)
+}
+
+func (a api) activate(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	var activation procedure.Activation
+	if !procedure.ValidSlug(slug) {
+		respondError(w, http.StatusBadRequest, "invalid procedure slug")
+		return
+	}
+	if !decodeRequest(w, r, &activation) {
+		return
+	}
+	if !procedure.ValidVersionID(activation.VersionID) || !procedure.ValidVersionID(activation.ExpectedVersionID) {
+		respondError(w, http.StatusBadRequest, "version_id and expected_version_id must be UUIDs")
+		return
+	}
+	version, err := a.store.Activate(r.Context(), slug, activation)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		respondError(w, http.StatusNotFound, "target version not found for this procedure")
+	case errors.Is(err, postgres.ErrActiveVersionChanged):
+		respondError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		internalError(w, "activate procedure version", err)
+	default:
+		respond(w, http.StatusOK, version)
+	}
+}
+
+func (a api) export(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if !procedure.ValidSlug(slug) {
+		respondError(w, http.StatusBadRequest, "invalid procedure slug")
+		return
+	}
+	var id pgtype.UUID
+	if version := r.PathValue("version"); version != "active" {
+		if err := id.Scan(version); err != nil || !strings.EqualFold(id.String(), version) {
+			respondError(w, http.StatusBadRequest, "expected a version UUID or active")
+			return
+		}
+	}
+	exported, err := a.store.Export(r.Context(), slug, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		respondError(w, http.StatusNotFound, "procedure version not found")
+		return
+	}
+	if err != nil {
+		internalError(w, "export package", err)
+		return
+	}
+	respond(w, http.StatusOK, exported)
+}
+
+func internalError(w http.ResponseWriter, operation string, err error) {
+	log.Printf("%s: %v", operation, err)
+	respondError(w, http.StatusInternalServerError, "internal Core error")
+}
+
+func respondError(w http.ResponseWriter, status int, message string) {
+	respond(w, status, map[string]string{"error": message})
+}
+
+func respond(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(body)
+}

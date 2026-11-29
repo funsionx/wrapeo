@@ -1,0 +1,144 @@
+# Operate Wrapeo
+
+A basic installation runs Core and PostgreSQL. The CLI connects to Core over HTTP and runs procedures on the client machine. For a local installation, follow the [quick start](../README.md#quick-start).
+
+## Configuration
+
+- `WRAPEO_TOKEN` is the installation token shared by the CLI and Core. Put Core behind an HTTPS endpoint for remote access.
+- `WRAPEO_POSTGRES_PASSWORD` sets the PostgreSQL password in Compose. Reuse it when restarting an existing database volume.
+- `WRAPEO_PORT` sets the host port for Compose and defaults to `8080`. Set `WRAPEO_URL` for the CLI, which defaults to `http://127.0.0.1:8080`.
+- `WRAPEO_LISTEN_ADDR` sets the address for standalone Core and defaults to `127.0.0.1:8080`. Compose listens on `0.0.0.0:8080` inside the container and publishes the host port on loopback.
+- `WRAPEO_DATABASE_URL` connects Core to an external PostgreSQL database. The base Compose file sets `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE` for its own database.
+- `WRAPEO_RUN_TIMEOUT` budgets registration and execution. The default is 30 seconds. Values from 1 ms to 5 minutes are accepted.
+
+The database volume persists across container restarts. To stop the quick-start stack while keeping its data, run the following command.
+
+```sh
+docker compose --env-file .env.demo -p wrapeo-demo down
+```
+
+## Troubleshoot a run
+
+- `wrapeo inspect RUN_ID` shows the pinned version, input, and result or error.
+- `wrapeo run` prints JSON to stdout. A run marked `failed` or `unknown` also writes a diagnostic to stderr and exits with a nonzero code.
+- If acknowledgement fails after three delivery attempts, the CLI prints a receipt containing only the `run_id`. Use `inspect` to check whether Core received the registration or result.
+- An unfinished run shown as `unknown` after its deadline has no `finished_at` and can still receive a late result. Both `unknown` and `failed` can follow an external side effect, for example when the procedure calls an API and then encounters an error.
+
+Procedures receive their declared variables from the CLI environment and run with the caller's filesystem and network permissions. Run code you trust. Core stores inputs and outputs in the journal, up to 1 MiB per value. [Run API](../api/openapi.yaml)
+
+## Hybrid search
+
+The default is lexical search. Setting `WRAPEO_SEARCH_MODE=hybrid` adds semantic search. Core indexes active procedures in the background and returns lexical results while no vectors are ready or if the embeddings provider fails. An exact slug still ranks first.
+
+Run the Compose commands below with your installation's project name and environment. For the quick-start project, load the credentials already saved by the README instructions.
+
+```sh
+set -a
+. ./.env.demo
+set +a
+export COMPOSE_PROJECT_NAME=wrapeo-demo
+```
+
+### Configure an embeddings provider
+
+For local Ollama, start with `ollama pull bge-m3`. Set the model revision to the value from `ollama list` and update it when you change the model weights. The cosine threshold in this example is a starting point to test against your catalog.
+
+```sh
+export WRAPEO_EMBEDDING_BASE_URL=http://host.docker.internal:11434/v1
+export WRAPEO_EMBEDDING_MODEL=bge-m3
+export WRAPEO_EMBEDDING_DIMENSIONS=1024
+export WRAPEO_EMBEDDING_REVISION="$(ollama list | awk '$1 == "bge-m3:latest" {print $2}')"
+export WRAPEO_SEARCH_MIN_COSINE=0.5
+```
+
+On Docker Desktop, `host.docker.internal` resolves to the host from the Core container. Use `http://127.0.0.1:11434/v1` when Core runs directly on the same host, or `http://ollama:11434/v1` when Ollama is accessible on the same Docker network. On Linux, you can map `host.docker.internal:host-gateway` in Core's `extra_hosts` and bind Ollama to an interface reachable from Compose.
+
+The following command tests local Ollama from the Compose network.
+
+```sh
+docker run --rm --network "${COMPOSE_PROJECT_NAME:-wrapeo}_default" curlimages/curl -fsS \
+  "$WRAPEO_EMBEDDING_BASE_URL/embeddings" \
+  -H 'Content-Type: application/json' \
+  --data '{"model":"bge-m3","input":"Connection check","encoding_format":"float"}'
+```
+
+Any provider with a compatible `POST /embeddings` endpoint can be configured. Set the API base URL without the final `/embeddings` segment and supply the model, dimensions, revision, and threshold. If the endpoint requires a bearer token, supply `WRAPEO_EMBEDDING_API_KEY` to Core. A public endpoint with a token must use HTTPS. As one example, OpenRouter can use `https://openrouter.ai/api/v1` with `openai/text-embedding-3-small` and 1536 dimensions. Core sends search text and procedure cards containing the slug and the beginning of the description to the configured provider.
+
+### Start a fresh Compose installation
+
+Set `WRAPEO_TOKEN`, `WRAPEO_POSTGRES_PASSWORD`, and the model settings. Start PostgreSQL, enable the extension in the Wrapeo database, and then start Core.
+
+```sh
+docker compose -f compose.yaml -f compose.hybrid.yaml up -d --wait postgres
+docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
+  psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+docker compose -f compose.yaml -f compose.hybrid.yaml up --build --wait core
+```
+
+To return to lexical search while keeping the same database, keep the override and change the search mode when restarting Core.
+
+```sh
+WRAPEO_SEARCH_MODE=lexical docker compose -f compose.yaml -f compose.hybrid.yaml up --wait core
+```
+
+### Migrate an existing Compose installation
+
+Use the same project name and directory as the original installation. Stop Core, dump the database, and record the version IDs and digests. Restore into a fresh `hybrid-postgres-data` volume. The original `postgres-data` volume stays available.
+
+```sh
+docker compose stop core
+docker compose exec -T postgres pg_dump -U wrapeo -d wrapeo -Fc > wrapeo-before-hybrid.dump
+versions_sql='SELECT id, content_digest FROM procedure_versions ORDER BY id'
+docker compose exec -T postgres psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 \
+  -Atc "$versions_sql" > wrapeo-before-hybrid.versions
+docker compose -f compose.yaml -f compose.hybrid.yaml up -d --wait postgres
+docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
+  psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
+  pg_restore -U wrapeo -d wrapeo --exit-on-error --no-owner < wrapeo-before-hybrid.dump
+docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
+  psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 \
+  -Atc "$versions_sql" > wrapeo-after-hybrid.versions
+diff -u wrapeo-before-hybrid.versions wrapeo-after-hybrid.versions
+```
+
+After the comparison succeeds, set the model configuration and run `docker compose -f compose.yaml -f compose.hybrid.yaml up --build --wait core`. The worker queues existing active versions for indexing.
+
+### Use an external PostgreSQL database
+
+Give Wrapeo a dedicated database and a role that can run migrations in its own schema. The DBA installs the extension and includes its schema in the application's trusted `search_path`. Here is an example to run in `psql` as the DBA.
+
+```sql
+CREATE ROLE wrapeo_app LOGIN;
+\password wrapeo_app
+CREATE DATABASE wrapeo;
+REVOKE CONNECT ON DATABASE wrapeo FROM PUBLIC;
+GRANT CONNECT ON DATABASE wrapeo TO wrapeo_app;
+\connect wrapeo
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE EXTENSION vector WITH SCHEMA public;
+GRANT USAGE ON SCHEMA public TO wrapeo_app;
+CREATE SCHEMA wrapeo_app AUTHORIZATION wrapeo_app;
+ALTER ROLE wrapeo_app IN DATABASE wrapeo SET search_path = wrapeo_app, public;
+```
+
+Set `WRAPEO_TOKEN`, `WRAPEO_SEARCH_MODE=hybrid`, the model settings, and your TLS-enabled `WRAPEO_DATABASE_URL` in `.env.wrapeo-core`. If the database uses a private CA, mount its certificate in the container and set `sslrootcert` in the DSN.
+
+```sh
+docker build -t wrapeo-core:local .
+docker run --name wrapeo-core --env-file .env.wrapeo-core \
+  -e WRAPEO_LISTEN_ADDR=0.0.0.0:8080 \
+  -p 127.0.0.1:8080:8080 wrapeo-core:local
+```
+
+### Measure search quality
+
+Set `WRAPEO_TEST_HYBRID_DATABASE_URL` to a disposable database with `vector`, `WRAPEO_TEST_MODEL_URL` to the Ollama API URL ending in `/v1`, and `WRAPEO_TEST_MODEL_REVISION` to the BGE-M3 revision. Run `go test -count=1 -v ./integration -run '^TestHybridQuality$'`. Set `WRAPEO_TEST_QUALITY_REPORT` to save the evaluated queries, rankings, latencies, and indexing measurements as JSON.
+
+## Telemetry and builds
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` for CLI and Core to export traces and metrics over OTLP HTTP/protobuf. Compose passes the value into Core. If the collector runs on the Docker Desktop host, use `http://host.docker.internal:4318` from Core and `http://127.0.0.1:4318` from CLI. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` with full paths for separate endpoints.
+
+The `wrapeo.run` trace shows package fetch, registration, local execution, and result delivery. A separate span measures the module import and `run(input)` call. The `wrapeo.operation.duration` histogram reports durations by operation. Run `WRAPEO_BENCHMARK=1 go test -count=1 -v ./integration -run '^TestMVPLatency$'` with `WRAPEO_TEST_DATABASE_URL` set to measure search and registration latency locally.
+
+CI bundles the tested Core image and Linux and macOS CLI archives for amd64 and arm64 under the revision SHA. Run `./scripts/build-cli.sh ./dist REVISION` to build CLI archives locally.

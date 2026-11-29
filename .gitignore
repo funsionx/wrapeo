@@ -1,0 +1,9 @@
+/.env
+/.env.*
+/bin/
+/dist/
+/wrapeo
+/wrapeo-core
+/docs/plans/
+/docs/specs/
+/docs/research/
