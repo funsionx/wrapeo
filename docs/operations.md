@@ -26,6 +26,20 @@ Run `make down` to stop the local stack and keep its database volume.
 - `WRAPEO_DATABASE_URL` connects Core to an external PostgreSQL database. The base Compose file sets `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE` for its own database.
 - `WRAPEO_RUN_TIMEOUT` budgets registration and execution. The default is 30 seconds. Values from 1 ms to 5 minutes are accepted.
 
+## CLI help and hints
+
+Use `wrapeo --help` to list the commands. `wrapeo COMMAND --help` shows the syntax, a short example, and what the command returns.
+Use `wrapeo find --help --json` to search for the literal text `--help`.
+
+Successful catalog and run commands write JSON to stdout and keep stderr quiet by default. To see one suggested next step in stderr, pass `--hint` before the command or at the end of its arguments.
+
+```sh
+wrapeo --hint publish ./weather-outlook
+wrapeo find "weather forecast" --hint
+```
+
+An empty search still returns `[]`. Common recoverable errors include a single hint in stderr. For example, after a `409` on activation, use `wrapeo find SLUG` to check the current `version_id` before retrying.
+
 ## Troubleshoot a run
 
 - `wrapeo inspect RUN_ID` shows the pinned version, input, and result or error.

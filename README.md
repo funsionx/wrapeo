@@ -1,5 +1,7 @@
 # Wrapeo
 
+<img src="./public/wrapeo-logo.svg" alt="Logo" width="300">
+
 Wrapeo is a shared catalog of small, versioned programs for teams and AI agents. Publish a procedure once, find it by what it does, and run it with new inputs whenever you need it. The run history records which version ran and what it returned.
 
 A team can publish a small weather lookup once. Later, a colleague or an agent can find it by description, run it for another location, and summarize the result.
@@ -34,6 +36,7 @@ Set WRAPEO_URL to https://core.example.com and use the WRAPEO_TOKEN already
 provided in your environment. Verify that wrapeo --help and node --version
 work and that Node reports v26. Keep the token in the sandbox environment
 and out of your replies.
+If you need command syntax, check wrapeo COMMAND --help.
 ```
 
 ### 2. Ask the agent to write and run a procedure
@@ -69,15 +72,21 @@ These excerpts come from one run on November 29, 2026. The description is shorte
   "description": "Fetch a multi-day weather forecast…",
   "format_version": 1,
   "runtime": "node26-esm",
-  "input_schema": {"type": "object", "required": ["latitude", "longitude", "days"]},
-  "output_schema": {"type": "object", "required": ["source", "timezone", "forecast"]}
+  "input_schema": {
+    "type": "object",
+    "required": ["latitude", "longitude", "days"]
+  },
+  "output_schema": {
+    "type": "object",
+    "required": ["source", "timezone", "forecast"]
+  }
 }
 ```
 
 `input.json` contains the coordinates and the number of daytime periods to return.
 
 ```json
-{"latitude": 47.6062, "longitude": -122.3321, "days": 3}
+{ "latitude": 47.6062, "longitude": -122.3321, "days": 3 }
 ```
 
 **Publish.** `wrapeo publish ./weather-outlook` uploads the manifest and code. It returns a version ID and a digest of the contents.
@@ -108,14 +117,29 @@ These excerpts come from one run on November 29, 2026. The description is shorte
   "run_id": "23a80def-4d13-4e22-b9f2-c771b2020ad0",
   "version_id": "fcc3e0de-d252-4779-89bf-55e557ada4af",
   "status": "succeeded",
-  "input": {"latitude": 47.6062, "longitude": -122.3321, "days": 3},
+  "input": { "latitude": 47.6062, "longitude": -122.3321, "days": 3 },
   "output": {
     "source": "National Weather Service",
     "timezone": "America/Los_Angeles",
     "forecast": [
-      {"date": "2026-11-29", "temperature_f": 49, "precipitation_pct": 86, "outlook": "Light Rain"},
-      {"date": "2026-11-30", "temperature_f": 52, "precipitation_pct": 95, "outlook": "Light Rain"},
-      {"date": "2026-12-01", "temperature_f": 50, "precipitation_pct": 55, "outlook": "Light Rain Likely"}
+      {
+        "date": "2026-11-29",
+        "temperature_f": 49,
+        "precipitation_pct": 86,
+        "outlook": "Light Rain"
+      },
+      {
+        "date": "2026-11-30",
+        "temperature_f": 52,
+        "precipitation_pct": 95,
+        "outlook": "Light Rain"
+      },
+      {
+        "date": "2026-12-01",
+        "temperature_f": 50,
+        "precipitation_pct": 55,
+        "outlook": "Light Rain Likely"
+      }
     ]
   }
 }

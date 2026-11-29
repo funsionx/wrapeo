@@ -124,6 +124,13 @@ func TestStage4(t *testing.T) {
 				}
 			}
 			returned := decode[journalRun](t, output)
+			if tc.drops == 3 {
+				stderr := stage4Stderr(err)
+				want := "\nHint: Check the journal with wrapeo inspect " + returned.RunID + " before starting another run.\n"
+				if strings.Count(stderr, "Hint:") != 1 || !strings.HasSuffix(stderr, want) {
+					t.Fatalf("expected one recovery hint for the original run, got %q", stderr)
+				}
+			}
 			if tc.method == http.MethodPost {
 				if registered := decode[journalRun](t, transmitted[0].body); registered.RunID != returned.RunID {
 					t.Fatal("CLI receipt does not match the registered run ID")

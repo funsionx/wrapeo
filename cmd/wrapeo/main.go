@@ -17,8 +17,6 @@ import (
 	"wrapeo/internal/telemetry"
 )
 
-const usage = "Usage: wrapeo publish DIR [--parent ID] | wrapeo pull SLUG | wrapeo find QUERY [--json] | wrapeo run SLUG --input FILE [--version ID] | wrapeo activate SLUG ID --expect OLD_ID | wrapeo inspect RUN_ID | wrapeo runs SLUG [--limit N] [--cursor CURSOR]"
-
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -27,15 +25,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Println(usage)
-		return nil
-	}
-	if len(args) == 3 && args[0] == "find" && args[2] == "--json" {
-		args = args[:2]
+	args, wantHint := takeHintFlag(args)
+	if topic, ok := helpTopic(args); ok {
+		return printHelp(topic)
 	}
 	if !validCommand(args) {
-		return fmt.Errorf("%s", usage)
+		return usageError(args)
 	}
 	client, err := newClient()
 	if err != nil {
@@ -44,13 +39,14 @@ func run(ctx context.Context, args []string) error {
 	defer telemetry.Setup("wrapeo")()
 	var result any
 	var executionError error
+	hintTarget := args[1]
 	switch args[0] {
 	case "publish":
 		var parent *string
 		if len(args) == 4 {
 			parent = &args[3]
 		}
-		result, err = publish(ctx, client, args[1], parent)
+		result, hintTarget, err = publish(ctx, client, args[1], parent)
 	case "pull":
 		result, err = pull(ctx, client, args[1])
 	case "find":
@@ -86,12 +82,17 @@ func run(ctx context.Context, args []string) error {
 		result, err = listRuns(ctx, client, args[1], args[2:])
 	}
 	if err != nil {
-		return err
+		return withFailureHint(err, args[0], hintTarget)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		return err
 	}
-	return executionError
+	if wantHint && executionError == nil {
+		if hint := nextStep(args, hintTarget, result); hint != "" {
+			fmt.Fprintln(os.Stderr, "Hint:", hint)
+		}
+	}
+	return withFailureHint(executionError, args[0], hintTarget)
 }
 
 func validCommand(args []string) bool {
@@ -106,6 +107,9 @@ func validCommand(args []string) bool {
 	}
 	if len(args) == 4 {
 		return (args[0] == "run" && args[2] == "--input") || (args[0] == "publish" && args[2] == "--parent")
+	}
+	if len(args) == 3 {
+		return args[0] == "find" && args[1] != "--json" && args[2] == "--json"
 	}
 	if len(args) != 2 {
 		return false
@@ -141,26 +145,26 @@ func find(ctx context.Context, client client, rawQuery string) ([]procedure.Sear
 	return results, nil
 }
 
-func publish(ctx context.Context, client client, dir string, parent *string) (procedure.Version, error) {
+func publish(ctx context.Context, client client, dir string, parent *string) (procedure.Version, string, error) {
 	var version procedure.Version
 	if parent != nil && !procedure.ValidVersionID(*parent) {
-		return version, fmt.Errorf("parent version ID must be a UUID")
+		return version, "", fmt.Errorf("parent version ID must be a UUID")
 	}
 	manifest, err := readFile(filepath.Join(dir, procedure.ManifestFile), procedure.MaxBodyBytes)
 	if err != nil {
-		return version, err
+		return version, "", err
 	}
 	source, err := readFile(filepath.Join(dir, procedure.SourceFile), procedure.MaxSourceBytes)
 	if err != nil {
-		return version, err
+		return version, "", err
 	}
 	p := procedure.Package{Manifest: manifest, Source: string(source)}
 	slug, _, err := p.Validate()
 	if err != nil {
-		return version, err
+		return version, "", err
 	}
 	err = client.request(ctx, http.MethodPost, nil, procedure.Publication{Package: p, ParentVersionID: parent}, &version, "v1", "procedures", slug, "versions")
-	return version, err
+	return version, slug, err
 }
 
 func pull(ctx context.Context, client client, slug string) (procedure.Version, error) {

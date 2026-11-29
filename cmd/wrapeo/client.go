@@ -25,6 +25,14 @@ type retryableRequestError struct{ error }
 
 func (e *retryableRequestError) Unwrap() error { return e.error }
 
+type coreResponseError struct {
+	status  int
+	method  string
+	message string
+}
+
+func (e *coreResponseError) Error() string { return e.message }
+
 func newClient() (client, error) {
 	token := os.Getenv("WRAPEO_TOKEN")
 	if token == "" {
@@ -87,10 +95,11 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		var failure struct{ Error string }
-		err := fmt.Errorf("Core returned HTTP %s", resp.Status)
+		message := fmt.Sprintf("Core returned HTTP %s", resp.Status)
 		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
-			err = fmt.Errorf("Core returned HTTP %d: %s", resp.StatusCode, failure.Error)
+			message = fmt.Sprintf("Core returned HTTP %d: %s", resp.StatusCode, failure.Error)
 		}
+		err := &coreResponseError{status: resp.StatusCode, method: method, message: message}
 		switch resp.StatusCode {
 		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
 			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
