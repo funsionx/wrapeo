@@ -2,7 +2,7 @@
 
 Wrapeo is a shared catalog of small, versioned programs for teams and AI agents. Publish a procedure once, find it by what it does, and run it with new inputs whenever you need it. The run history records which version ran and what it returned.
 
-Suppose your team agrees on a shipping formula. The author publishes it as `delivery-quote`. A colleague or an agent searches for “delivery cost,” supplies the parcel weight, and gets a quote. When rates change, the author can test a candidate on the same input before making it active.
+A team can publish a small weather lookup once. Later, a colleague or an agent can find it by description, run it for another location, and summarize the result.
 
 ## How it works
 
@@ -18,79 +18,116 @@ Search uses the procedure name and description by default. The optional hybrid m
 
 ## Quick start
 
-You'll need Docker Compose, Go 1.27.1, Node.js 26 on your `PATH`, and `openssl`. Run these commands from the repository root. The local `.env.demo` file keeps the installation token and database password for subsequent starts.
+You have Wrapeo Core and PostgreSQL running on a VM. Your agent has a shell sandbox with Node.js 26 and outbound HTTPS access to Core and the weather API. To start a local Core for testing, run `make up`. [Local setup](docs/operations.md#run-core-locally)
 
-```sh
-if [ ! -f .env.demo ]; then
-  (
-    umask 077
-    printf 'WRAPEO_TOKEN=%s\nWRAPEO_POSTGRES_PASSWORD=%s\n' \
-      "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env.demo
-  )
-fi
-set -a
-. ./.env.demo
-set +a
-export WRAPEO_PORT="${WRAPEO_PORT:-8080}"
-export WRAPEO_URL="http://127.0.0.1:$WRAPEO_PORT"
+### 1. Install the CLI in the agent's sandbox
 
-docker compose --env-file .env.demo -p wrapeo-demo up --build --wait
-mkdir -p bin
-go build -trimpath -o bin/wrapeo ./cmd/wrapeo
+Download and unzip the `wrapeo-<revision>` artifact from a successful [Wrapeo CI run](https://github.com/funsionx/wrapeo/actions/workflows/search.yml) for your Core version. Choose the CLI `.tar.gz` for the **sandbox's** OS and architecture. The bundle includes `SHA256SUMS`. Give the agent a download link it can open, or attach the archive if GitHub requires your sign-in. You can also run `make cli` on a matching machine and attach `bin/wrapeo`. [How to download GitHub artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+
+Configure `WRAPEO_TOKEN` through the sandbox's secret or environment settings. Replace the placeholders and send this prompt.
+
+```text
+Download the Wrapeo CLI archive from CLI_ARCHIVE_URL into your sandbox, or
+use the CLI file I attached. Extract an archive if needed and put wrapeo on
+your PATH.
+Set WRAPEO_URL to https://core.example.com and use the WRAPEO_TOKEN already
+provided in your environment. Verify that wrapeo --help and node --version
+work and that Node reports v26. Keep the token in the sandbox environment
+and out of your replies.
 ```
 
-If port `8080` is in use, set `WRAPEO_PORT` before running the commands. Compose starts Core and PostgreSQL. Node.js runs procedures on the client machine.
+### 2. Ask the agent to write and run a procedure
 
-Create and publish the delivery quote example.
+This example uses the US National Weather Service's free forecast API. Its `/points/{latitude},{longitude}` response links to the forecast for those coordinates. Requests identify the application with a User-Agent. [National Weather Service API](https://www.weather.gov/documentation/services-web-api)
 
-```sh
-proc_dir="$(mktemp -d)"
-cat > "$proc_dir/wrapeo.json" <<'JSON'
+```text
+Write a Wrapeo procedure called weather-outlook. Put wrapeo.json and main.mjs
+in ./weather-outlook. Use the National Weather Service API at api.weather.gov
+and a descriptive User-Agent. Accept latitude, longitude, and days as JSON.
+Find the forecast URL from the points endpoint and return three daytime
+periods for Seattle, with the date, temperature in Fahrenheit, precipitation
+chance, and a short outlook for each day.
+
+Save input.json with latitude 47.6062, longitude -122.3321, and days 3.
+Use wrapeo publish on the procedure, then search for "weather forecast" with
+wrapeo find. Run the slug you published with wrapeo run and the input file.
+If the slug is taken on this Core, publish under a unique slug. Show the
+manifest and JSON receipts in short excerpts, then summarize the actual result.
+```
+
+[Runnable reference package](examples/weather-outlook) · [Full manifest](examples/weather-outlook/wrapeo.json) · [JavaScript source](examples/weather-outlook/main.mjs) · [Input](examples/weather-outlook/input.json)
+
+### 3. Follow the JSON
+
+These excerpts come from one run on November 29, 2026. The description is shortened, and the IDs and forecast will vary.
+
+**The procedure and its input.** The agent writes `wrapeo.json` to describe what can be passed to the procedure and what it returns. `main.mjs` performs the HTTP requests.
+
+```json
 {
-  "slug": "delivery-quote",
-  "description": "Calculate the delivery cost from the parcel weight",
+  "slug": "weather-outlook",
+  "description": "Fetch a multi-day weather forecast…",
   "format_version": 1,
   "runtime": "node26-esm",
-  "input_schema": {
-    "type": "object",
-    "properties": {"weight_kg": {"type": "number", "minimum": 0}},
-    "required": ["weight_kg"]
-  },
-  "output_schema": {
-    "type": "object",
-    "properties": {"currency": {"const": "USD"}, "total": {"type": "number"}},
-    "required": ["currency", "total"]
-  }
+  "input_schema": {"type": "object", "required": ["latitude", "longitude", "days"]},
+  "output_schema": {"type": "object", "required": ["source", "timezone", "forecast"]}
 }
-JSON
-cat > "$proc_dir/main.mjs" <<'JS'
-export async function run({weight_kg}) {
-  return {currency: "USD", total: 5 + 2 * weight_kg};
-}
-JS
-printf '%s\n' '{"weight_kg":2}' > "$proc_dir/input.json"
-
-./bin/wrapeo publish "$proc_dir"
-./bin/wrapeo find "delivery cost"
-./bin/wrapeo run delivery-quote --input "$proc_dir/input.json"
 ```
 
-`find` returns the `delivery-quote` procedure. The run completes with status `succeeded` and output `{"currency":"USD","total":9}`. Run `./bin/wrapeo inspect RUN_ID` with the returned `run_id` to read the saved record.
+`input.json` contains the coordinates and the number of daytime periods to return.
+
+```json
+{"latitude": 47.6062, "longitude": -122.3321, "days": 3}
+```
+
+**Publish.** `wrapeo publish ./weather-outlook` uploads the manifest and code. It returns a version ID and a digest of the contents.
+
+```json
+{
+  "version_id": "fcc3e0de-d252-4779-89bf-55e557ada4af",
+  "content_digest": "6dd101eb8fcb479398642acf493e8fbe3776aafc3a1d3a7cf32313046bace0b6"
+}
+```
+
+**Find.** `wrapeo find "weather forecast"` returns matching active versions. The agent picks the hit with the slug it published.
+
+```json
+[
+  {
+    "slug": "weather-outlook",
+    "description": "Fetch a multi-day weather forecast…",
+    "version_id": "fcc3e0de-d252-4779-89bf-55e557ada4af"
+  }
+]
+```
+
+**Run and summarize.** `wrapeo run weather-outlook --input input.json` runs the selected version in the sandbox and records the result in Core. This example shows three forecast periods.
+
+```json
+{
+  "run_id": "23a80def-4d13-4e22-b9f2-c771b2020ad0",
+  "version_id": "fcc3e0de-d252-4779-89bf-55e557ada4af",
+  "status": "succeeded",
+  "input": {"latitude": 47.6062, "longitude": -122.3321, "days": 3},
+  "output": {
+    "source": "National Weather Service",
+    "timezone": "America/Los_Angeles",
+    "forecast": [
+      {"date": "2026-11-29", "temperature_f": 49, "precipitation_pct": 86, "outlook": "Light Rain"},
+      {"date": "2026-11-30", "temperature_f": 52, "precipitation_pct": 95, "outlook": "Light Rain"},
+      {"date": "2026-12-01", "temperature_f": 50, "precipitation_pct": 55, "outlook": "Light Rain Likely"}
+    ]
+  }
+}
+```
+
+The agent can summarize this as “Seattle stays near 50°F, with light rain most likely on Monday.” Use `wrapeo inspect RUN_ID` to retrieve the saved record.
 
 ## Update a procedure
 
-The first publication becomes the active version used by a regular `run`. Edit the example files, publish a candidate, and try it on the same input. Replace `FIRST_ID` and `CANDIDATE_ID` with the version IDs returned by the respective publications.
+Publish a candidate, run it on the same input, and activate it when ready. Earlier runs retain their original version ID. [Version and history commands](docs/operations.md#update-a-procedure)
 
-```sh
-./bin/wrapeo publish "$proc_dir" --parent FIRST_ID
-./bin/wrapeo run delivery-quote --input "$proc_dir/input.json" --version CANDIDATE_ID
-./bin/wrapeo activate delivery-quote CANDIDATE_ID --expect FIRST_ID
-./bin/wrapeo runs delivery-quote --limit 20
-```
-
-`activate` checks the expected active version before switching. Future runs use the newly active version, while earlier runs retain their original `version_id`. Pass the returned `next_cursor` to `wrapeo runs delivery-quote --cursor CURSOR` for the next page. Run `wrapeo pull delivery-quote` to download the active package into an empty directory.
-
-Procedures run with the permissions of the user who starts the CLI. Run code you trust. Core stores run inputs and outputs in the journal. [Execution and troubleshooting](docs/operations.md#troubleshoot-a-run)
+Procedures use the permissions of the user running the CLI. Run code you trust. Core stores run inputs and outputs in the journal. [Execution and troubleshooting](docs/operations.md#troubleshoot-a-run)
 
 ## Documentation
 

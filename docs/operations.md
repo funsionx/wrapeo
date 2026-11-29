@@ -1,6 +1,21 @@
 # Operate Wrapeo
 
-A basic installation runs Core and PostgreSQL. The CLI connects to Core over HTTP and runs procedures on the client machine. For a local installation, follow the [quick start](../README.md#quick-start).
+A basic installation runs Core and PostgreSQL. The CLI connects to Core over HTTP and runs procedures on the client machine. [Agent quick start](../README.md#quick-start)
+
+## Run Core locally
+
+From the repository root, run `make up` with Docker Compose and `openssl` available. It creates `.env.demo` on the first start and reuses its installation token and database password on subsequent starts. Use `WRAPEO_PORT=8081 make up` if port 8080 is occupied. If you need a CLI built for this machine, run `make cli` with Go 1.27.1 to write `bin/wrapeo`.
+
+To use that CLI against the local stack, load the saved environment in the client shell. Node.js 26 must be on `PATH` for `run`.
+
+```sh
+set -a
+. ./.env.demo
+set +a
+export WRAPEO_URL="http://127.0.0.1:${WRAPEO_PORT:-8080}"
+```
+
+Run `make down` to stop the local stack and keep its database volume.
 
 ## Configuration
 
@@ -11,12 +26,6 @@ A basic installation runs Core and PostgreSQL. The CLI connects to Core over HTT
 - `WRAPEO_DATABASE_URL` connects Core to an external PostgreSQL database. The base Compose file sets `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE` for its own database.
 - `WRAPEO_RUN_TIMEOUT` budgets registration and execution. The default is 30 seconds. Values from 1 ms to 5 minutes are accepted.
 
-The database volume persists across container restarts. To stop the quick-start stack while keeping its data, run the following command.
-
-```sh
-docker compose --env-file .env.demo -p wrapeo-demo down
-```
-
 ## Troubleshoot a run
 
 - `wrapeo inspect RUN_ID` shows the pinned version, input, and result or error.
@@ -26,11 +35,24 @@ docker compose --env-file .env.demo -p wrapeo-demo down
 
 Procedures receive their declared variables from the CLI environment and run with the caller's filesystem and network permissions. Run code you trust. Core stores inputs and outputs in the journal, up to 1 MiB per value. [Run API](../api/openapi.yaml)
 
+## Update a procedure
+
+The first publication becomes active. To change it, edit the source or manifest and publish a candidate against the original version. Set `FIRST_ID` and `CANDIDATE_ID` to the actual version IDs, and use the same input for both runs.
+
+```sh
+wrapeo publish ./weather-outlook --parent FIRST_ID
+wrapeo run weather-outlook --input input.json --version CANDIDATE_ID
+wrapeo activate weather-outlook CANDIDATE_ID --expect FIRST_ID
+wrapeo runs weather-outlook --limit 20
+```
+
+Activation checks the expected active version before switching. Earlier runs retain their pinned version IDs. Pass `next_cursor` to `wrapeo runs weather-outlook --cursor CURSOR` for the next page. Use `wrapeo pull weather-outlook` in an empty directory to download the active package.
+
 ## Hybrid search
 
 The default is lexical search. Setting `WRAPEO_SEARCH_MODE=hybrid` adds semantic search. Core indexes active procedures in the background and returns lexical results while no vectors are ready or if the embeddings provider fails. An exact slug still ranks first.
 
-Run the Compose commands below with your installation's project name and environment. For the quick-start project, load the credentials already saved by the README instructions.
+Run the Compose commands below with your installation's project name and environment. For the local project created by `make up`, load the saved credentials.
 
 ```sh
 set -a

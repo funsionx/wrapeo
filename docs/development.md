@@ -1,6 +1,6 @@
 # Wrapeo codebase guide
 
-The repository builds two Go binaries. `wrapeo-core` serves the HTTP API and stores the procedure catalog and run history in PostgreSQL. `wrapeo` is the client that calls that API and runs procedures in a child Node.js process on the client machine. [Quick start](../README.md#quick-start) · [Architecture diagram](diagrams/wrapeo-overview.drawio)
+The repository builds two Go binaries. `wrapeo-core` serves the HTTP API and stores the procedure catalog and run history in PostgreSQL. `wrapeo` is the client that calls that API and runs procedures in a child Node.js process on the client machine. [Agent quick start](../README.md#quick-start) · [Architecture diagram](diagrams/wrapeo-overview.drawio)
 
 ## Where to start
 
