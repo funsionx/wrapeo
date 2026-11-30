@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := help
 
 DEMO_PROJECT ?= wrapeo-demo
-COMPOSE = env -u WRAPEO_TOKEN -u WRAPEO_POSTGRES_PASSWORD docker compose --env-file .env.demo -p "$(DEMO_PROJECT)" -f compose.yaml
+DEMO_CANDIDATE_ENV = $(wildcard .wrapeo-demo/$(DEMO_PROJECT)/candidate.env)
+COMPOSE = env -u WRAPEO_TOKEN -u WRAPEO_POSTGRES_PASSWORD -u WRAPEO_CANDIDATE_TOKEN docker compose --env-file .env.demo $(if $(DEMO_CANDIDATE_ENV),--env-file "$(DEMO_CANDIDATE_ENV)") -p "$(DEMO_PROJECT)" -f compose.yaml
 
 .PHONY: help demo up analytics-up down cli core
 

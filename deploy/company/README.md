@@ -56,6 +56,10 @@ docker compose -f compose.yaml -f compose.analytics.yaml up -d --wait
 
 Open the Analytics URL and sign in. The file contains salted scrypt password verifiers. For additional administrators, generate one file per username and merge the entries into the same JSON object. To rotate a password or remove an account, replace the verifier file and recreate the Analytics container. Run a single Analytics replica. Its sessions live in memory and a restart signs everyone out.
 
+### Enable candidate publication
+
+Analytics starts with viewing access. To enable **Edit source**, set `WRAPEO_ANALYTICS_CORE_URL=http://core:8080` for the private Compose connection and set `WRAPEO_ANALYTICS_PUBLISHERS` to the comma-separated usernames allowed to publish. Create a separate `WRAPEO_CANDIDATE_TOKEN` in `.env`, for example with `printf '\nWRAPEO_CANDIDATE_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env`. Restart using the same Compose files. Core accepts this token only for publishing a source edit as a candidate. Its existing manifest, active version, and run history stay intact. The browser uses its Analytics session, and Analytics keeps its read-only PostgreSQL role.
+
 ## Use a company-managed PostgreSQL database
 
 Provision a dedicated database or schema and a Core role that can apply migrations there. Set the TLS-enabled connection string in `WRAPEO_DATABASE_URL` and start Core with the external configuration.

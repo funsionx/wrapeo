@@ -194,3 +194,11 @@ export async function inspectVersion(
   ])
   return { version: record, recentRuns, example: example ?? null }
 }
+
+export async function versionSlug(id: string): Promise<string | null> {
+  const [row] = await query<{ slug: string }>(
+    'SELECT slug FROM analytics_versions_v1 WHERE id = $1',
+    [id],
+  )
+  return row?.slug ?? null
+}

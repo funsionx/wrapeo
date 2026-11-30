@@ -8,6 +8,7 @@ import {
 } from '@/entities/catalog'
 import * as catalog from '@/entities/catalog/index.server'
 import { requireAdmin } from '@/features/admin-session/index.server'
+import { publisherConnection } from '@/features/publish-candidate/index.server'
 
 export const loadOverview = createServerFn().handler(async () => {
   requireAdmin()
@@ -41,10 +42,10 @@ export const loadVersions = createServerFn()
 export const loadVersion = createServerFn()
   .validator(recordId)
   .handler(async ({ data }) => {
-    requireAdmin()
+    const username = requireAdmin()
     const result = data && (await catalog.inspectVersion(data))
     if (!result) throw notFound()
-    return result
+    return { ...result, canPublish: Boolean(publisherConnection(username)) }
   })
 
 export const loadRuns = createServerFn()

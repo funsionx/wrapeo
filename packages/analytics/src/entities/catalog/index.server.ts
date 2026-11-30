@@ -7,5 +7,6 @@ export {
   run,
   runs,
   version,
+  versionSlug,
   versions,
 } from './api/catalog.server'

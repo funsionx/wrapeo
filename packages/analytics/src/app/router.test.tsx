@@ -238,12 +238,14 @@ test('renders version details, highlights real payloads, and scopes history to t
     version,
     recentRuns: [run],
     example,
+    canPublish: false,
   })
   const base = `/versions/${versionId}`
   const html = await render(base)
   expect(catalog.loadVersion).toHaveBeenCalledWith({ data: versionId })
   expect(html).toContain('First version')
   expect(html).toContain('aria-label="Copy source"')
+  expect(html).not.toContain('Edit source')
   expect(html).toContain('&lt;script&gt;payload&lt;/script&gt;')
   expect(html).toContain(`/runs/${runId}`)
   expect(html).toContain(`/runs/${example.id}`)
@@ -265,10 +267,12 @@ test('renders version details, highlights real payloads, and scopes history to t
     },
     recentRuns: [],
     example: null,
+    canPublish: true,
   })
   const later = await render(base)
   expect(later).toContain(`/versions/${runId}`)
   expect(later).toContain('Inactive')
+  expect(later).toContain('Edit source')
   expect(later).toContain('No runs recorded for this version')
   expect(later).toContain('Field types from this version')
   expect(later).toContain('topic')

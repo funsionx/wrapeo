@@ -150,6 +150,68 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/procedures/{slug}/versions/{parent}/candidate:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: parent
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: publishCandidateSource
+      summary: Publish revised JavaScript against an existing version
+      description: Core copies the parent's manifest and publishes an inactive candidate under the same procedure. Replaying the same edit for the same parent returns the existing version. The optional candidate token is valid only on this operation.
+      security:
+        - installationToken: []
+        - candidateToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source]
+              additionalProperties: false
+              properties:
+                source:
+                  type: string
+                  description: JavaScript source, at most 1 MiB of UTF-8 bytes.
+      responses:
+        '201':
+          description: The candidate was published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        '200':
+          description: This edit was already published for the parent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/VersionNotFound'
+        '413':
+          description: The request exceeded 8 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Package validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /v1/procedures/{slug}/active:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -314,6 +376,10 @@ components:
     installationToken:
       type: http
       scheme: bearer
+    candidateToken:
+      type: http
+      scheme: bearer
+      description: Optional dedicated bearer token configured through WRAPEO_CANDIDATE_TOKEN for candidate source publication only.
   parameters:
     RunID:
       name: id

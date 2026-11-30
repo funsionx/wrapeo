@@ -20,7 +20,7 @@ DEMO_PROJECT=wrapeo-alt sh scripts/wrapeo-local.sh find demo-checklist
 
 ### Include the admin dashboard
 
-Run `make analytics-up` from the repository root to start Core, PostgreSQL, and Analytics with the same local Core database. It creates a read-only database login and an `admin` account for the dashboard. The command prints the dashboard URL and the path to its generated password. For the default project, open `http://127.0.0.1:3000` and read the password with `cat .wrapeo-demo/wrapeo-demo/admin-password`.
+Run `make analytics-up` from the repository root to start Core, PostgreSQL, and Analytics with the same local Core database. It creates a read-only database login, an `admin` account, and a separate Core credential for publishing candidates from the editor. The command prints the dashboard URL and the path to its generated password. For the default project, open `http://127.0.0.1:3000` and read the password with `cat .wrapeo-demo/wrapeo-demo/admin-password`.
 
 Use `WRAPEO_ANALYTICS_PORT=3001 make analytics-up` to choose a different port. Rerunning the command recreates the Analytics container with the saved credentials and starts fresh browser sessions. Run `make down` to stop the local stack and keep its database volume.
 
@@ -29,6 +29,7 @@ Set `DEMO_PROJECT` to run a separate local stack. Choose distinct Core and Analy
 ## Configuration
 
 - `WRAPEO_TOKEN` is the installation token shared by the CLI and Core. Put Core behind an HTTPS endpoint for remote access.
+- `WRAPEO_CANDIDATE_TOKEN` is an optional separate credential for the Analytics server. It can publish source edits as candidates. [Publication setup](../deploy/company/README.md#enable-candidate-publication)
 - `WRAPEO_POSTGRES_PASSWORD` sets the PostgreSQL password in Compose. Reuse it when restarting an existing database volume.
 - `WRAPEO_PORT` sets the host port for Compose and defaults to `8080`. Set `WRAPEO_URL` for the CLI, which defaults to `http://127.0.0.1:8080`.
 - `WRAPEO_LISTEN_ADDR` sets the address for standalone Core and defaults to `127.0.0.1:8080`. Compose listens on `0.0.0.0:8080` inside the container and publishes the host port on loopback.

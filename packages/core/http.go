@@ -28,7 +28,9 @@ type api struct {
 	find  func(context.Context, string) ([]procedure.SearchResult, error)
 }
 
-func newHandler(store postgres.Store, find func(context.Context, string) ([]procedure.SearchResult, error), token string) http.Handler {
+const candidatePublicationRoute = "POST /v1/procedures/{slug}/versions/{parent}/candidate"
+
+func newHandler(store postgres.Store, find func(context.Context, string) ([]procedure.SearchResult, error), token, candidateToken string) http.Handler {
 	api := api{store: store, find: find}
 	mux := http.NewServeMux()
 	route := func(pattern, operation string, handler http.HandlerFunc) {
@@ -36,6 +38,7 @@ func newHandler(store postgres.Store, find func(context.Context, string) ([]proc
 	}
 	route("GET /v1/procedures", "search", api.search)
 	route("POST /v1/procedures/{slug}/versions", "publish", api.publish)
+	route(candidatePublicationRoute, "publish_candidate", api.publishCandidateSource)
 	route("GET /v1/procedures/{slug}/versions/{version}", "export", api.export)
 	route("PUT /v1/procedures/{slug}/active", "activate", api.activate)
 	route("POST /v1/runs", "register_run", api.registerRun)
@@ -43,12 +46,22 @@ func newHandler(store postgres.Store, find func(context.Context, string) ([]proc
 	route("PUT /v1/runs/{id}/result", "finish_run", api.finishRun)
 	route("GET /v1/runs/{id}", "inspect_run", api.inspectRun)
 	expected := sha256.Sum256([]byte(token))
+	scoped := sha256.Sum256([]byte(candidateToken))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scheme, value, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		provided := sha256.Sum256([]byte(value))
-		if !ok || !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(expected[:], provided[:]) != 1 {
+		bearer := ok && strings.EqualFold(scheme, "Bearer")
+		if bearer && subtle.ConstantTimeCompare(expected[:], provided[:]) == 1 {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		if !bearer || candidateToken == "" || subtle.ConstantTimeCompare(scoped[:], provided[:]) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="wrapeo"`)
 			respondError(w, http.StatusUnauthorized, "invalid installation token")
+			return
+		}
+		if _, pattern := mux.Handler(r); pattern != candidatePublicationRoute {
+			respondError(w, http.StatusForbidden, "credential only permits candidate source publication")
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -101,6 +114,39 @@ func (a api) publish(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "parent_version_id must be a UUID")
 		return
 	}
+	a.publishVersion(w, r, slug, p)
+}
+
+func (a api) publishCandidateSource(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	parent := r.PathValue("parent")
+	var id pgtype.UUID
+	if !procedure.ValidSlug(slug) || id.Scan(parent) != nil || !strings.EqualFold(id.String(), parent) {
+		respondError(w, http.StatusBadRequest, "expected a procedure slug and parent version UUID")
+		return
+	}
+	var edit struct {
+		Source string `json:"source"`
+	}
+	if !decodeRequest(w, r, &edit) {
+		return
+	}
+	version, err := a.store.Export(r.Context(), slug, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		respondError(w, http.StatusNotFound, "parent version not found for this procedure")
+		return
+	}
+	if err != nil {
+		internalError(w, "read candidate parent manifest", err)
+		return
+	}
+	a.publishVersion(w, r, slug, procedure.Publication{
+		Package:         procedure.Package{Manifest: version.Manifest, Source: edit.Source},
+		ParentVersionID: &version.VersionID,
+	})
+}
+
+func (a api) publishVersion(w http.ResponseWriter, r *http.Request, slug string, p procedure.Publication) {
 	manifestSlug, digest, err := p.Validate()
 	if err != nil {
 		respondError(w, http.StatusUnprocessableEntity, err.Error())

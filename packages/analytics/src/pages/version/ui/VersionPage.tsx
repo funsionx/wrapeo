@@ -19,8 +19,12 @@ import { VersionSource } from './VersionSource'
 const summaryStyle =
   'flex cursor-pointer items-center justify-between gap-3 py-3 text-[.95rem] font-[650] [&>svg]:group-open:rotate-180'
 
-export function VersionPage({ details }: { details: VersionInspection }) {
-  const { version, recentRuns, example } = details
+export function VersionPage({
+  details,
+}: {
+  details: VersionInspection & { canPublish: boolean }
+}) {
+  const { version, recentRuns, example, canPublish } = details
 
   return (
     <>
@@ -99,7 +103,12 @@ export function VersionPage({ details }: { details: VersionInspection }) {
         )}
       </section>
 
-      <VersionSource key={version.id} source={version.source} />
+      <VersionSource
+        key={version.id}
+        parent={version.id}
+        source={version.source}
+        canPublish={canPublish}
+      />
       <VersionFlow manifest={version.manifest} example={example} />
 
       <div className="mt-8 divide-y divide-line border-y border-line">

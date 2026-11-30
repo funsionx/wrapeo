@@ -42,6 +42,10 @@ func run(ctx context.Context) error {
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return fmt.Errorf("set WRAPEO_TOKEN to a nonempty token without whitespace")
 	}
+	candidateToken := os.Getenv("WRAPEO_CANDIDATE_TOKEN")
+	if candidateToken == token || strings.ContainsAny(candidateToken, " \t\r\n") {
+		return fmt.Errorf("set WRAPEO_CANDIDATE_TOKEN to a separate token without whitespace")
+	}
 	addr := os.Getenv("WRAPEO_LISTEN_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -74,7 +78,7 @@ func run(ctx context.Context) error {
 	}
 
 	server := &http.Server{
-		Handler:           newHandler(store, search, token),
+		Handler:           newHandler(store, search, token, candidateToken),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

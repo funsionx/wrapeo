@@ -8,7 +8,7 @@ if [ ! -f "$root/.env.demo" ] || [ ! -x "$root/bin/wrapeo" ]; then
     exit 1
 fi
 
-if ! address=$(env -u WRAPEO_TOKEN -u WRAPEO_POSTGRES_PASSWORD docker compose \
+if ! address=$(env -u WRAPEO_TOKEN -u WRAPEO_POSTGRES_PASSWORD -u WRAPEO_CANDIDATE_TOKEN docker compose \
     --env-file "$root/.env.demo" -p "$project" -f "$root/compose.yaml" port core 8080); then
     address=''
 fi
