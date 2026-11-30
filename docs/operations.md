@@ -6,15 +6,16 @@ For a company server, use the release Compose bundle. It supports bundled or com
 
 ## Run Core locally
 
-From the repository root, run `make up` with Docker Compose and `openssl` available. It creates `.env.demo` on the first start and reuses its installation token and database password on subsequent starts. Use `WRAPEO_PORT=8081 make up` if port 8080 is occupied. If you need a CLI built for this machine, run `make cli` with Go 1.27.1 to write `bin/wrapeo`.
+From the repository root, run `make demo` with Docker Compose, `openssl`, Go 1.27.1, and Node.js 26. It starts Core and PostgreSQL, builds the CLI, and runs an offline checklist example. The example uses the same published version on each invocation and records a new run. Use `make up` for the services alone or `make cli` to build `bin/wrapeo`.
 
-To use that CLI against the local stack, load the saved environment in the client shell. Node.js 26 must be on `PATH` for `run`.
+The first start creates a private `.env.demo`. The local helper looks up the Core port in the selected Compose project, loads the token for a single CLI invocation, and leaves your shell environment untouched. Node.js 26 must be on `PATH` for `run`.
 
 ```sh
-set -a
-. ./.env.demo
-set +a
-export WRAPEO_URL="http://127.0.0.1:${WRAPEO_PORT:-8080}"
+sh scripts/wrapeo-local.sh find demo-checklist
+sh scripts/wrapeo-local.sh runs demo-checklist
+
+DEMO_PROJECT=wrapeo-alt WRAPEO_PORT=8081 make demo
+DEMO_PROJECT=wrapeo-alt sh scripts/wrapeo-local.sh find demo-checklist
 ```
 
 ### Include the admin dashboard
@@ -74,13 +75,11 @@ Activation checks the expected active version before switching. Earlier runs ret
 
 The default is lexical search. Setting `WRAPEO_SEARCH_MODE=hybrid` adds semantic search. Core indexes active procedures in the background and returns lexical results while no vectors are ready or if the embeddings provider fails. An exact slug still ranks first.
 
-Run the Compose commands below with your installation's project name and environment. For the local project created by `make up`, load the saved credentials.
+Run the Compose commands below with your installation's project name and environment file. Set these Compose options for the local project created by `make up`.
 
 ```sh
-set -a
-. ./.env.demo
-set +a
 export COMPOSE_PROJECT_NAME=wrapeo-demo
+export COMPOSE_ENV_FILES=.env.demo
 ```
 
 ### Configure an embeddings provider

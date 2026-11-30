@@ -28,7 +28,7 @@ test('validates status and UTC date filters without normalizing invalid dates', 
       to: '2025-02-29',
       status: 'error',
     }),
-    { page: 1, q: '', status: '', from: '2024-02-29', to: '' },
+    { page: 1, q: '', status: '', from: '2024-02-29', to: '', version: '' },
   )
   assert.deepEqual(
     normalizeRunSearch({
@@ -36,7 +36,14 @@ test('validates status and UTC date filters without normalizing invalid dates', 
       to: '2026-11-30',
       status: 'failed',
     }),
-    { page: 1, q: '', status: 'failed', from: '2026-01-10', to: '2026-11-30' },
+    {
+      page: 1,
+      q: '',
+      status: 'failed',
+      from: '2026-01-10',
+      to: '2026-11-30',
+      version: '',
+    },
   )
 })
 
@@ -71,6 +78,7 @@ test('bounds pagination, UUIDs, and filter inputs at the route and API boundarie
       status: 'unknown',
       from: '',
       to: '',
+      version: '',
     },
   )
   const id = 'AC000000-0000-0000-0000-000000000000'

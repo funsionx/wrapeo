@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"wrapeo/internal/procedure"
@@ -29,6 +31,7 @@ type coreResponseError struct {
 	status  int
 	method  string
 	message string
+	local   bool
 }
 
 func (e *coreResponseError) Error() string { return e.message }
@@ -86,6 +89,16 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 		return &retryableRequestError{err}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		origin := url.URL{Scheme: c.baseURL.Scheme, Host: c.baseURL.Host}
+		host := c.baseURL.Hostname()
+		return &coreResponseError{
+			status:  resp.StatusCode,
+			method:  method,
+			message: fmt.Sprintf("Core at %s returned HTTP 401 (installation token rejected)", origin.String()),
+			local:   strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback(),
+		}
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, procedure.MaxBodyBytes+1))
 	if err != nil {
 		return &retryableRequestError{err}

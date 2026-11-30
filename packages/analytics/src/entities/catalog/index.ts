@@ -4,6 +4,7 @@ export type {
   Run,
   RunSummary,
   Version,
+  VersionInspection,
   VersionSummary,
 } from './model/records'
 export {

@@ -69,7 +69,7 @@ def smoke(cli, username):
         (f"/runs?status=succeeded&from={started_on}&to={started_on}", run["run_id"].encode()),
         ("/runs?from=2000-02-01&to=2000-01-01", b"Check the date range"),
         (run_path, b"Hi, Wrapeo!"),
-        (version_path, b"export async function run"),
+        (version_path, b"Last 3 runs"),
     ]:
         body, headers = request(path, 200, cookie=session_cookie)
         require(body.lower().startswith(b"<!doctype html>") and expected in body and "no-store" in headers.get("Cache-Control", ""),

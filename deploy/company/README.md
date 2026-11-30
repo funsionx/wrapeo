@@ -4,20 +4,14 @@ Download `wrapeo-company-VERSION.tar.gz` and `SHA256SUMS` for your version. The 
 
 Verify the archive against `SHA256SUMS`. If the images are private, authenticate with `docker login ghcr.io` using a classic personal access token with `read:packages` and access to the packages. GitHub makes new GHCR packages private on their first publication. For a public release, the maintainer makes both the Core and Analytics packages public in their package settings. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 
-```sh
-umask 077
-cp .env.example .env
-openssl rand -hex 32
-openssl rand -hex 32
-```
-
-Use the two values for `WRAPEO_TOKEN` and `WRAPEO_POSTGRES_PASSWORD` in `.env`. Set `WRAPEO_CORE_IMAGE` to your release image if the template has no image reference.
+Run the initializer with `openssl` available. It keeps existing `.env` files and writes new credentials directly to a private file. For a source checkout, set `WRAPEO_CORE_IMAGE` as described below before starting Compose.
 
 ```sh
+sh init-env.sh
 docker compose up -d --wait
 ```
 
-Core listens on `127.0.0.1:8080` on the host. Use a reverse proxy for HTTPS and give CLI users its URL and the installation token. PostgreSQL listens within the Compose network and stores data on a persistent volume.
+Core listens on `127.0.0.1:8080` on the host. Use a reverse proxy for HTTPS. Give CLI users its URL and transfer `WRAPEO_TOKEN` from `.env` into their agent sandbox's secret settings. PostgreSQL listens within the Compose network and stores data on a persistent volume.
 
 ## Build the company images locally
 

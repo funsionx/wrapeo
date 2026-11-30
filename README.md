@@ -20,13 +20,19 @@ Search uses the procedure name and description by default. The optional hybrid m
 
 ## Quick start
 
-Install Core and PostgreSQL on a VM using the company deployment package. Your agent needs a shell sandbox with Node.js 26 and outbound HTTPS access to Core and the weather API. To try Wrapeo locally, run `make up` for Core and PostgreSQL or `make analytics-up` to include the admin dashboard. [Company installation](deploy/company/README.md) · [Local setup](docs/operations.md#run-core-locally)
+### Try locally
 
-### 1. Install the CLI in the agent's sandbox
+From a checkout, with Docker Compose, Go, Node.js 26, and `openssl` available, run `make demo`.
+
+The demo starts Core and PostgreSQL, builds the CLI, publishes an offline checklist, finds it, runs it, and prints its history. The result reports two of three tasks complete, with `Send the summary` remaining. Run it again to add a new run to the same procedure. [Local commands and dashboard](docs/operations.md#run-core-locally)
+
+### Connect an agent
+
+Deploy Core on a company server and give your agent access to its HTTPS URL. Add the installation token as `WRAPEO_TOKEN` in the agent sandbox's secret settings. The agent needs a shell and Node.js 26 to run procedures. [Company installation](deploy/company/README.md)
 
 Choose the CLI `.tar.gz` for the **sandbox's** OS and architecture and match the version of Core. Release downloads include `SHA256SUMS`. For a development build, use the matching CI artifact, or run `make cli` on a matching machine and attach `bin/wrapeo`. Give the agent a download link it can open or attach the archive. [Releases](https://github.com/funsionx/wrapeo/releases) · [CI builds](https://github.com/funsionx/wrapeo/actions/workflows/search.yml)
 
-Configure `WRAPEO_TOKEN` through the sandbox's secret or environment settings. Replace the placeholders and send this prompt.
+Replace the archive URL and Core address in this prompt.
 
 ```text
 Download the Wrapeo CLI archive from CLI_ARCHIVE_URL into your sandbox, or
@@ -39,7 +45,7 @@ and out of your replies.
 If you need command syntax, check wrapeo COMMAND --help.
 ```
 
-### 2. Ask the agent to write and run a procedure
+#### Ask the agent to write and run a procedure
 
 This example uses the US National Weather Service's free forecast API. Its `/points/{latitude},{longitude}` response links to the forecast for those coordinates. Requests identify the application with a User-Agent. [National Weather Service API](https://www.weather.gov/documentation/services-web-api)
 
@@ -60,7 +66,7 @@ manifest and JSON receipts in short excerpts, then summarize the actual result.
 
 [Runnable reference package](examples/weather-outlook) · [Full manifest](examples/weather-outlook/wrapeo.json) · [JavaScript source](examples/weather-outlook/main.mjs) · [Input](examples/weather-outlook/input.json)
 
-### 3. Follow the JSON
+#### Follow the JSON
 
 These excerpts come from one run on November 29, 2026. The description is shortened, and the IDs and forecast will vary.
 

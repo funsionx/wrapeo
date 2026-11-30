@@ -30,7 +30,7 @@ vi.mock('@/entities/catalog/index.server', () => ({
   recentRuns: vi.fn(),
   procedures: vi.fn(),
   versions: vi.fn(),
-  version: vi.fn(),
+  inspectVersion: vi.fn(),
   runs: vi.fn(),
   run: vi.fn(),
 }))
@@ -99,6 +99,7 @@ test('forwards normalized list filters and preserves the requested record ID', a
     status: '',
     from: '',
     to: '2024-02-29',
+    version: '',
     page: 1,
   })
   expect(await api.loadVersions({ data: { id, page: 0 } })).toEqual(versions)
@@ -108,14 +109,17 @@ test('forwards normalized list filters and preserves the requested record ID', a
 test('treats malformed IDs and absent rows as not found', async () => {
   vi.mocked(requireAdmin).mockReturnValue('operator')
   vi.mocked(catalog.versions).mockResolvedValue(null)
-  vi.mocked(catalog.version).mockResolvedValue(null)
+  vi.mocked(catalog.inspectVersion).mockResolvedValue(null)
   vi.mocked(catalog.run).mockResolvedValue(null)
   const detail = [
     [
       (value: string) => api.loadVersions({ data: { id: value, page: 1 } }),
       catalog.versions,
     ],
-    [(value: string) => api.loadVersion({ data: value }), catalog.version],
+    [
+      (value: string) => api.loadVersion({ data: value }),
+      catalog.inspectVersion,
+    ],
     [(value: string) => api.loadRun({ data: value }), catalog.run],
   ] as const
   for (const [load, query] of detail) {

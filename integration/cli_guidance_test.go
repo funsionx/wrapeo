@@ -2,11 +2,33 @@ package integration_test
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 )
+
+func TestCLIUnauthorized(t *testing.T) {
+	bins := build(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": r.Header.Get("Authorization") + " reflected-secret"})
+	}))
+	defer server.Close()
+	output, stderr, err := callGuidanceCLI(t, bins, server.URL+"/private-path", "find", "hello")
+	if err == nil || len(output) != 0 || !strings.Contains(stderr, "HTTP 401") ||
+		!strings.Contains(stderr, server.URL) || !strings.Contains(stderr, "scripts/wrapeo-local.sh") {
+		t.Fatalf("expected a safe local recovery hint, got stdout %q, stderr %q, error %v", output, stderr, err)
+	}
+	for _, secret := range []string{token, "reflected-secret", "/private-path", "Bearer"} {
+		if strings.Contains(stderr, secret) {
+			t.Fatalf("unauthorized diagnostic contained sensitive text %q", secret)
+		}
+	}
+}
 
 func TestCLIHelp(t *testing.T) {
 	bins := build(t)

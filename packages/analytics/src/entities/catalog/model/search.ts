@@ -6,6 +6,7 @@ type RunInput = ProcedureInput & {
   status?: RunStatus | ''
   from?: string
   to?: string
+  version?: string
 }
 
 export const runStatuses = [
@@ -64,6 +65,7 @@ export function normalizeRunSearch(search: Record<string, unknown>) {
     status,
     from: dateFilter(search?.from),
     to: dateFilter(search?.to),
+    version: recordId(search?.version) ?? '',
   }
 }
 

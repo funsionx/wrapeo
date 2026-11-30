@@ -4,5 +4,5 @@ import { loadVersion } from '../api/catalog'
 
 export const Route = createFileRoute('/_admin/versions/$versionId')({
   loader: ({ params }) => loadVersion({ data: params.versionId }),
-  component: () => <VersionPage row={Route.useLoaderData()} />,
+  component: () => <VersionPage details={Route.useLoaderData()} />,
 })

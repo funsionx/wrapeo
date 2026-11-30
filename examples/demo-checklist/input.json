@@ -1,0 +1,7 @@
+{
+  "items": [
+    { "title": "Confirm the agenda", "done": true },
+    { "title": "Book the meeting room", "done": true },
+    { "title": "Send the summary", "done": false }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "slug": "demo-checklist",
+  "description": "Summarize checklist progress and list unfinished items without external services.",
+  "format_version": 1,
+  "runtime": "node26-esm",
+  "input_schema": {
+    "type": "object",
+    "required": ["items"],
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["title", "done"],
+          "additionalProperties": false,
+          "properties": {
+            "title": { "type": "string" },
+            "done": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "required": ["complete", "total", "remaining"],
+    "additionalProperties": false,
+    "properties": {
+      "complete": { "type": "integer", "minimum": 0 },
+      "total": { "type": "integer", "minimum": 0 },
+      "remaining": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

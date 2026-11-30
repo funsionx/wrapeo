@@ -49,7 +49,7 @@ const version: Version = {
   created_at: timestamp,
   is_active: true,
   manifest: '{"kind":"procedure"}',
-  source: '<script>payload</script>',
+  source: 'export const payload = "<script>payload</script>"',
 }
 const run: Run = {
   id: runId,
@@ -185,6 +185,7 @@ test('renders filtered runs, empty states, and bounded form controls', async () 
       status: 'failed',
       from: '2026-10-10',
       to: '2026-10-01',
+      version: '',
     },
   })
   expect(invalid).toContain('Check the date range')
@@ -227,24 +228,51 @@ test('renders procedure history and both empty history states', async () => {
   expect(await render(path)).toContain('No active version')
 })
 
-test('renders version payloads as text and links to the pinned versions and runs', async () => {
-  vi.mocked(catalog.loadVersion).mockResolvedValue(version)
+test('renders version details, highlights real payloads, and scopes history to the version', async () => {
+  const example = {
+    id: procedureId,
+    input: '{"precise":9007199254740993}',
+    output: '{"count":2}',
+  }
+  vi.mocked(catalog.loadVersion).mockResolvedValue({
+    version,
+    recentRuns: [run],
+    example,
+  })
   const base = `/versions/${versionId}`
   const html = await render(base)
   expect(catalog.loadVersion).toHaveBeenCalledWith({ data: versionId })
   expect(html).toContain('First version')
-  expect(html).toContain('aria-label="Source text"')
+  expect(html).toContain('aria-label="Copy source"')
   expect(html).toContain('&lt;script&gt;payload&lt;/script&gt;')
+  expect(html).toContain(`/runs/${runId}`)
+  expect(html).toContain(`/runs/${example.id}`)
+  expect(html).toContain('latest successful run')
+  expect(html).toContain('9007199254740993')
   expect(html).toContain(`/procedures/${procedureId}`)
-  expect(html).toContain(`/runs?q=${versionId}`)
+  expect(html).toContain(`/runs?version=${versionId}`)
+  expect(html.indexOf('Last 3 runs')).toBeLessThan(
+    html.indexOf('Input → Wrapeo → Output'),
+  )
+
   vi.mocked(catalog.loadVersion).mockResolvedValue({
-    ...version,
-    parent_version_id: runId,
-    is_active: false,
+    version: {
+      ...version,
+      parent_version_id: runId,
+      is_active: false,
+      manifest:
+        '{"input_schema":{"type":"object","properties":{"topic":{"type":"string"}}}}',
+    },
+    recentRuns: [],
+    example: null,
   })
   const later = await render(base)
   expect(later).toContain(`/versions/${runId}`)
   expect(later).toContain('Inactive')
+  expect(later).toContain('No runs recorded for this version')
+  expect(later).toContain('Field types from this version')
+  expect(later).toContain('topic')
+  expect(later).toContain('No output schema defined.')
 })
 
 test('renders run duration, status, lineage, and conditional output and error copy', async () => {

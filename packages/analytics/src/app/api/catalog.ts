@@ -42,7 +42,7 @@ export const loadVersion = createServerFn()
   .validator(recordId)
   .handler(async ({ data }) => {
     requireAdmin()
-    const result = data && (await catalog.version(data))
+    const result = data && (await catalog.inspectVersion(data))
     if (!result) throw notFound()
     return result
   })

@@ -1,5 +1,6 @@
 export {
   databaseReady,
+  inspectVersion,
   overview,
   procedures,
   recentRuns,

@@ -27,12 +27,30 @@ export function RunsPage({
         Inspect outcomes, payloads, and the exact version that ran.
       </PageHeading>
       <section aria-label="Run records">
+        {search.version && (
+          <p className="mb-4 text-[.86rem] text-muted">
+            Version{' '}
+            <Link
+              to="/versions/$versionId"
+              params={{ versionId: search.version }}
+            >
+              {search.version}
+            </Link>
+            {' · '}
+            <Link to="/runs" search={{ ...search, version: '', page: 1 }}>
+              Show all versions
+            </Link>
+          </p>
+        )}
         <form
           className={filterForm}
           method="get"
           action="/runs"
           key={[search.q, search.status, search.from, search.to].join('/')}
         >
+          {search.version && (
+            <input type="hidden" name="version" value={search.version} />
+          )}
           <label>
             Procedure slug or ID
             <input
@@ -77,7 +95,11 @@ export function RunsPage({
             <Search size={16} aria-hidden /> Filter
           </button>
           {filtered && (
-            <Link to="/runs" className={button}>
+            <Link
+              to="/runs"
+              search={{ version: search.version }}
+              className={button}
+            >
               Clear
             </Link>
           )}
@@ -96,12 +118,15 @@ export function RunsPage({
                     ? 'No runs match these filters'
                     : search.page > 1
                       ? 'No runs on this page'
-                      : 'No runs recorded'
+                      : search.version
+                        ? 'No runs recorded for this version'
+                        : 'No runs recorded'
                 }
               >
                 {filtered
                   ? 'Change the search term, status, or date range.'
                   : search.page === 1 &&
+                    !search.version &&
                     'Executions appear here after a procedure starts.'}
               </Empty>
             )

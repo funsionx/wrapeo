@@ -155,3 +155,26 @@
     }
   }
 }
+
+@layer components {
+  .code-syntax :is(.tok-keyword, .tok-bool, .tok-null, .tok-atom) {
+    color: #693b73;
+  }
+
+  .code-syntax :is(.tok-string, .tok-string2, .tok-regexp) {
+    color: #265d44;
+  }
+
+  .code-syntax .tok-number {
+    color: #855219;
+  }
+
+  .code-syntax :is(.tok-propertyName, .tok-typeName) {
+    color: #26596c;
+  }
+
+  .code-syntax .tok-comment {
+    color: var(--color-muted);
+    font-style: italic;
+  }
+}

@@ -2,6 +2,7 @@
 set -eu
 
 project=${1:?provide the Compose project name}
+unset WRAPEO_TOKEN WRAPEO_POSTGRES_PASSWORD
 case "$project" in
     [!a-z0-9]* | *[!a-z0-9_-]*)
         printf '%s\n' 'DEMO_PROJECT must be a lowercase Compose project name.' >&2

@@ -45,8 +45,10 @@ func recoveryStep(err error, command, target string) string {
 		return ""
 	}
 	switch {
+	case response.status == http.StatusUnauthorized && response.local:
+		return "From the checkout, run make demo or use sh scripts/wrapeo-local.sh with the same DEMO_PROJECT as Core."
 	case response.status == http.StatusUnauthorized:
-		return "Set WRAPEO_TOKEN to the installation token for this Core."
+		return "Update WRAPEO_TOKEN in your agent's secret settings with the installation token for this Core address."
 	case response.status == http.StatusConflict && command == "activate":
 		return fmt.Sprintf("Check the current version_id with wrapeo find %s before retrying.", target)
 	case response.status == http.StatusConflict && command == "publish":

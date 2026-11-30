@@ -5,6 +5,7 @@ import type {
   Run,
   RunSummary,
   Version,
+  VersionInspection,
   VersionSummary,
 } from '../model/records'
 import {
@@ -133,6 +134,7 @@ export async function runs({
   status,
   from,
   to,
+  version: versionId,
   page,
 }: ReturnType<typeof normalizeRunSearch>) {
   const rows = await query<RunSummary>(
@@ -143,7 +145,8 @@ export async function runs({
       AND ($4 = '' OR status = $4)
       AND ($5::date IS NULL OR started_at >= ($5::date::timestamp AT TIME ZONE 'UTC'))
       AND ($6::date IS NULL OR started_at < (($6::date + 1)::timestamp AT TIME ZONE 'UTC'))
-    ORDER BY started_at DESC, id DESC LIMIT $7 OFFSET $8
+      AND ($7::uuid IS NULL OR version_id = $7::uuid)
+    ORDER BY started_at DESC, id DESC LIMIT $8 OFFSET $9
   `,
     [
       q,
@@ -152,6 +155,7 @@ export async function runs({
       status,
       from || null,
       to || null,
+      versionId || null,
       pageSize + 1,
       (page - 1) * pageSize,
     ],
@@ -167,4 +171,26 @@ export async function run(id: string): Promise<Run | null> {
     [id],
   )
   return row ?? null
+}
+
+export async function inspectVersion(
+  id: string,
+): Promise<VersionInspection | null> {
+  const record = await version(id)
+  if (!record) return null
+
+  const [recentRuns, [example]] = await Promise.all([
+    query<RunSummary>(
+      `SELECT ${runColumns} FROM analytics_runs_v1 r
+       WHERE r.version_id = $1 ORDER BY started_at DESC, id DESC LIMIT 3`,
+      [id],
+    ),
+    query<NonNullable<VersionInspection['example']>>(
+      `SELECT id, input, output FROM analytics_runs_v1
+       WHERE version_id = $1 AND status = 'succeeded'
+       ORDER BY started_at DESC, id DESC LIMIT 1`,
+      [id],
+    ),
+  ])
+  return { version: record, recentRuns, example: example ?? null }
 }

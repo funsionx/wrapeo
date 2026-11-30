@@ -40,3 +40,9 @@ export type CatalogCounts = {
   runs_24h: string
   attention_24h: string
 }
+
+export type VersionInspection = {
+  version: Version
+  recentRuns: RunSummary[]
+  example: Pick<Run, 'id' | 'input' | 'output'> | null
+}
