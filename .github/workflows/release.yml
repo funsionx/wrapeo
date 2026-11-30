@@ -16,6 +16,16 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Check Analytics before publishing
+        working-directory: analytics
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          npm run test:coverage
       - name: Build the release archives
         run: |
           core="ghcr.io/${GITHUB_REPOSITORY,,}-core:$GITHUB_REF_NAME"

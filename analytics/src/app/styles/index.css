@@ -1,0 +1,157 @@
+@import "@fontsource-variable/inter";
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* The app's original reset is retained to preserve native form and table behavior. */
+@theme {
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --color-ink: #1e2728;
+  --color-canvas: #fbfbf8;
+  --color-sidebar: #f0f1eb;
+  --color-surface: #fff;
+  --color-line: #dddfd7;
+  --color-strong-line: #aeb8b1;
+  --color-muted: #515d59;
+  --color-accent: #194f49;
+  --color-accent-hover: #123e38;
+  --color-active: #dfeae2;
+  --color-focus: #236d65;
+  --color-brand: #243d36;
+  --color-brand-ink: #f0f7ef;
+  --color-nav-hover: #e6eae2;
+  --color-row-link: #274f48;
+  --color-catalog: #edf2eb;
+  --color-catalog-line: #dbe6dc;
+  --color-catalog-divider: #cbdacf;
+  --color-button-hover: #eef3ed;
+  --color-table-head: #f3f5ef;
+  --color-table-ink: #384542;
+  --color-row-hover: #f8faf7;
+  --color-empty-ink: #25312c;
+  --color-pending: #e9ede6;
+  --color-scroll-track: #f1f4ee;
+  --color-neutral-status: #4c5551;
+  --color-neutral-status-bg: #eff0ed;
+  --color-succeeded: #24563e;
+  --color-succeeded-bg: #e8f2e9;
+  --color-running: #245476;
+  --color-running-bg: #e8f1f7;
+  --color-failed: #853c34;
+  --color-failed-bg: #f8edea;
+  --color-unknown: #725419;
+  --color-unknown-bg: #f6f0df;
+}
+
+@custom-variant compact (@media (max-width: 1060px));
+@custom-variant mobile (@media (max-width: 740px));
+@custom-variant narrow (@media (max-width: 430px));
+
+@layer base {
+  :root {
+    font:
+      15px / 1.5 "Inter Variable",
+      system-ui,
+      sans-serif;
+    color: var(--color-ink);
+    background: var(--color-canvas);
+    color-scheme: light;
+    scroll-padding-top: 1rem;
+    caret-color: var(--color-focus);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+  }
+  h1,
+  h2,
+  h3,
+  p,
+  dl,
+  dd,
+  pre {
+    margin: 0;
+  }
+
+  a {
+    color: var(--color-accent);
+    text-underline-offset: 0.24em;
+  }
+
+  a:hover {
+    color: var(--color-accent-hover);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+  }
+  ::selection {
+    background: #d1e7de;
+    color: #142d27;
+  }
+  button,
+  input,
+  select {
+    font: inherit;
+  }
+  svg {
+    flex: none;
+    vertical-align: middle;
+  }
+
+  h1 {
+    font-size: 2.45rem;
+    line-height: 1.1;
+    letter-spacing: -0.037em;
+    font-weight: 660;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  h2 {
+    font-size: 1.15rem;
+    line-height: 1.3;
+    letter-spacing: -0.024em;
+    font-weight: 675;
+  }
+  h3 {
+    font-size: 0.95rem;
+    line-height: 1.3;
+    letter-spacing: -0.012em;
+    font-weight: 650;
+    margin-bottom: 0.75rem;
+  }
+  label {
+    @apply grid gap-[.45rem] text-[.84rem] font-[605];
+  }
+
+  input,
+  select {
+    @apply min-h-[41px] w-full rounded-[6px] border border-strong-line bg-surface px-[.7rem] py-[.47rem] font-[450] text-current;
+  }
+
+  input::placeholder {
+    color: #596663;
+  }
+
+  @media (max-width: 740px) {
+    h1 {
+      font-size: 2rem;
+    }
+  }
+}
+
+@layer components {
+  .timestamp-separator::before {
+    content: ", ";
+  }
+
+  @media (max-width: 740px) {
+    .timestamp-separator::before {
+      content: none;
+    }
+  }
+}

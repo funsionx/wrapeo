@@ -92,10 +92,13 @@ jobs:
         run: |
           python -m pip install openapi-spec-validator==0.9.0
           python scripts/smoke.py --cli bin/wrapeo
-      - name: Build and exercise the Analytics package
+      - name: Check Analytics formatting, lint, and test coverage
         run: |
           npm ci --ignore-scripts --prefix analytics
-          npm test --prefix analytics
+          npm run check --prefix analytics
+          npm run test:coverage --prefix analytics
+      - name: Build and exercise the Analytics package
+        run: |
           docker build --tag "$WRAPEO_ANALYTICS_IMAGE" analytics
           company=$(dirname "$COMPANY_COMPOSE")
           sh "$company/provision-analytics.sh" -f "$COMPANY_COMPOSE"

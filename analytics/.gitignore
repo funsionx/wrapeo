@@ -6,3 +6,4 @@ dist/
 .env*
 admins.json
 /src/routeTree.gen.ts
+coverage/

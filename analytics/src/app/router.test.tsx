@@ -1,0 +1,270 @@
+import {
+  createMemoryHistory,
+  RouterProvider,
+  redirect,
+} from '@tanstack/react-router'
+import { renderToReadableStream } from 'react-dom/server'
+import { beforeEach, expect, test, vi } from 'vitest'
+import type { Procedure, Run, Version } from '@/entities/catalog'
+import { guest, session } from '@/features/admin-session'
+import * as catalog from './api/catalog'
+import { getRouter } from './router'
+
+vi.mock('./styles/index.css?url', () => ({ default: '/test-analytics.css' }))
+vi.mock('./api/catalog', () => ({
+  loadOverview: vi.fn(),
+  loadActivity: vi.fn(),
+  loadProcedures: vi.fn(),
+  loadVersions: vi.fn(),
+  loadVersion: vi.fn(),
+  loadRuns: vi.fn(),
+  loadRun: vi.fn(),
+}))
+vi.mock('@/features/admin-session', () => ({
+  guest: vi.fn(),
+  session: vi.fn(),
+}))
+vi.mock('@/features/admin-session/index.server', () => ({
+  configuredAdmins: vi.fn(),
+  signInResponse: vi.fn(),
+  signOutResponse: vi.fn(),
+}))
+vi.mock('@/entities/catalog/index.server', () => ({ databaseReady: vi.fn() }))
+
+const procedureId = '00000000-0000-0000-0000-000000000001'
+const versionId = '00000000-0000-0000-0000-000000000002'
+const runId = '00000000-0000-0000-0000-000000000003'
+const timestamp = new Date('2026-01-10T08:30:00Z')
+const procedure: Procedure = {
+  id: procedureId,
+  slug: 'weather-outlook',
+  active_version_id: versionId,
+}
+const version: Version = {
+  id: versionId,
+  procedure_id: procedureId,
+  slug: procedure.slug,
+  parent_version_id: null,
+  content_digest: 'sha256:default',
+  created_at: timestamp,
+  is_active: true,
+  manifest: '{"kind":"procedure"}',
+  source: '<script>payload</script>',
+}
+const run: Run = {
+  id: runId,
+  version_id: versionId,
+  procedure_id: procedureId,
+  slug: procedure.slug,
+  executor_kind: 'worker',
+  status: 'failed',
+  started_at: timestamp,
+  deadline_at: new Date(timestamp.getTime() + 3000),
+  finished_at: new Date(timestamp.getTime() + 2000),
+  input: '{"city":"Moscow"}',
+  output: null,
+  error: '{"code":"busy"}',
+}
+
+async function routeTo(path: string) {
+  const router = getRouter()
+  router.update({ history: createMemoryHistory({ initialEntries: [path] }) })
+  await router.load()
+  return router
+}
+
+async function redirectLocation(path: string) {
+  const router = await routeTo(path)
+  const result = router._serverResult
+  return result?.type === 'redirect'
+    ? result.redirect.headers.get('Location')
+    : undefined
+}
+
+async function render(path: string) {
+  const router = await routeTo(path)
+  const stream = await renderToReadableStream(
+    <RouterProvider router={router} />,
+  )
+  return new Response(stream).text()
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(session).mockResolvedValue({ username: 'operator' })
+  vi.mocked(guest).mockResolvedValue(undefined)
+})
+
+test('renders sign-in notices and guards administrator routes before loading catalog data', async () => {
+  const html = await render('/sign-in?notice=invalid')
+  expect(html).toContain('The username or password is incorrect.')
+  expect(html).toContain('role="alert"')
+  expect(html).toContain('autoComplete="current-password"')
+  expect(html).toContain('action="/sign-in" method="post"')
+  expect(await render('/sign-in?notice=limited')).toContain(
+    'Too many sign-in attempts',
+  )
+  expect(await render('/sign-in?notice=unavailable')).toContain(
+    'Sign-in is temporarily unavailable.',
+  )
+  expect(await redirectLocation('/sign-in?notice=bogus')).toBe('/sign-in')
+  expect(await render('/sign-in')).not.toContain('role="alert"')
+  vi.mocked(session).mockRejectedValue(redirect({ to: '/sign-in' }))
+  expect(await redirectLocation('/procedures')).toBe('/sign-in')
+  expect(catalog.loadProcedures).not.toHaveBeenCalled()
+  vi.mocked(guest).mockRejectedValue(redirect({ to: '/' }))
+  expect(await redirectLocation('/sign-in')).toBe('/')
+})
+
+test('renders summary counts, selected navigation, and asynchronous run activity', async () => {
+  vi.mocked(catalog.loadOverview).mockResolvedValue({
+    procedures: '1',
+    versions: '2',
+    running: '0',
+    runs_24h: '3',
+    attention_24h: '1',
+  })
+  vi.mocked(catalog.loadActivity).mockResolvedValue([run])
+  const html = await render('/')
+  expect(html).toContain('Published versions')
+  expect(html).toContain('href="/runs"')
+  expect(html).toContain('aria-current="page"')
+  expect(html).toContain('Skip to content')
+  expect(html).toContain('/sign-out')
+  expect(html).toContain('operator')
+  expect(html).toContain('Recent runs')
+  expect(html).toContain(`/runs/${runId}`)
+  expect(html).toContain('dateTime="2026-01-10T08:30:00.000Z"')
+  vi.mocked(catalog.loadActivity).mockRejectedValue(
+    new Error('activity unavailable'),
+  )
+  expect(await render('/')).toContain('Recent runs are unavailable')
+  vi.mocked(catalog.loadActivity).mockResolvedValue([])
+  expect(await render('/')).toContain('No runs recorded')
+})
+
+test('normalizes catalog searches and preserves filters across pagination', async () => {
+  vi.mocked(catalog.loadProcedures).mockResolvedValue({
+    rows: [procedure, { id: runId, slug: 'inactive', active_version_id: null }],
+    hasMore: true,
+  })
+  expect(await redirectLocation('/procedures?q=%20weather%20&page=02')).toBe(
+    '/procedures?q=weather&page=2',
+  )
+  const html = await render('/procedures?q=weather&page=2')
+  expect(catalog.loadProcedures).toHaveBeenCalledWith({
+    data: { q: 'weather', page: 2 },
+  })
+  expect(html).toContain(`/procedures/${procedureId}`)
+  expect(html).toContain(`/versions/${versionId}`)
+  expect(html).toContain('No active version')
+  expect(html).toContain('/procedures?q=weather')
+  expect(html).toContain('/procedures?q=weather&amp;page=3')
+  vi.mocked(catalog.loadProcedures).mockResolvedValue({
+    rows: [],
+    hasMore: false,
+  })
+  expect(await render('/procedures?q=weather')).toContain(
+    'No procedures match this filter',
+  )
+  expect(await render('/procedures?page=2')).toContain(
+    'No procedures on this page',
+  )
+  expect(await render('/procedures')).toContain('No procedures published')
+})
+
+test('renders filtered runs, empty states, and bounded form controls', async () => {
+  vi.mocked(catalog.loadRuns).mockResolvedValue({ rows: [], hasMore: false })
+  const invalid = await render(
+    '/runs?from=2026-10-10&to=2026-10-01&status=failed',
+  )
+  expect(catalog.loadRuns).toHaveBeenCalledWith({
+    data: {
+      q: '',
+      page: 1,
+      status: 'failed',
+      from: '2026-10-10',
+      to: '2026-10-01',
+    },
+  })
+  expect(invalid).toContain('Check the date range')
+  expect(invalid).toContain('max="9999-12-31"')
+  expect(invalid).toContain('value="failed" selected=""')
+  expect(await render('/runs?status=running')).toContain(
+    'No runs match these filters',
+  )
+  expect(await render('/runs?page=2')).toContain('No runs on this page')
+  expect(await render('/runs')).toContain('No runs recorded')
+  vi.mocked(catalog.loadRuns).mockResolvedValue({ rows: [run], hasMore: true })
+  const populated = await render('/runs?q=weather&page=2')
+  expect(populated).toContain(`/runs/${runId}`)
+  expect(populated).toContain('page=3')
+  expect(populated).toContain('href="/runs?q=weather"')
+})
+
+test('renders procedure history and both empty history states', async () => {
+  const path = `/procedures/${procedureId}`
+  vi.mocked(catalog.loadVersions).mockResolvedValue({
+    procedure,
+    rows: [version, { ...version, id: runId, is_active: false }],
+    hasMore: true,
+  })
+  const html = await render(`${path}?page=2`)
+  expect(catalog.loadVersions).toHaveBeenCalledWith({
+    data: { id: procedureId, page: 2 },
+  })
+  expect(html).toContain('Version history')
+  expect(html).toContain(`/versions/${versionId}`)
+  expect(html).toContain('Inactive')
+  expect(html).toContain('page=3')
+  vi.mocked(catalog.loadVersions).mockResolvedValue({
+    procedure: { ...procedure, active_version_id: null },
+    rows: [],
+    hasMore: false,
+  })
+  expect(await render(path)).toContain('No versions published')
+  expect(await render(`${path}?page=2`)).toContain('No versions on this page')
+  expect(await render(path)).toContain('No active version')
+})
+
+test('renders version payloads as text and links to the pinned versions and runs', async () => {
+  vi.mocked(catalog.loadVersion).mockResolvedValue(version)
+  const base = `/versions/${versionId}`
+  const html = await render(base)
+  expect(catalog.loadVersion).toHaveBeenCalledWith({ data: versionId })
+  expect(html).toContain('First version')
+  expect(html).toContain('aria-label="Source text"')
+  expect(html).toContain('&lt;script&gt;payload&lt;/script&gt;')
+  expect(html).toContain(`/procedures/${procedureId}`)
+  expect(html).toContain(`/runs?q=${versionId}`)
+  vi.mocked(catalog.loadVersion).mockResolvedValue({
+    ...version,
+    parent_version_id: runId,
+    is_active: false,
+  })
+  const later = await render(base)
+  expect(later).toContain(`/versions/${runId}`)
+  expect(later).toContain('Inactive')
+})
+
+test('renders run duration, status, lineage, and conditional output and error copy', async () => {
+  const path = `/runs/${runId}`
+  vi.mocked(catalog.loadRun).mockResolvedValue(run)
+  const failed = await render(path)
+  expect(catalog.loadRun).toHaveBeenCalledWith({ data: runId })
+  expect(failed).toContain('2.000')
+  expect(failed).toContain(`/procedures/${procedureId}`)
+  expect(failed).toContain(`/versions/${versionId}`)
+  expect(failed).toContain('This run has no stored output.')
+  expect(failed).toContain('busy')
+  vi.mocked(catalog.loadRun).mockResolvedValue({
+    ...run,
+    status: 'running',
+    error: null,
+    finished_at: null,
+  })
+  const running = await render(path)
+  expect(running).toContain('This run is still running.')
+  expect(running).toContain('This run has no stored error.')
+  expect(running).toContain('—')
+})
