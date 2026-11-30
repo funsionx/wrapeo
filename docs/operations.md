@@ -2,6 +2,8 @@
 
 A basic installation runs Core and PostgreSQL. The CLI connects to Core over HTTP and runs procedures on the client machine. [Agent quick start](../README.md#quick-start)
 
+For a company server, use the release Compose bundle. It supports bundled or company-managed PostgreSQL and an optional admin dashboard for procedures, versions, and run history. [Company installation](../deploy/company/README.md)
+
 ## Run Core locally
 
 From the repository root, run `make up` with Docker Compose and `openssl` available. It creates `.env.demo` on the first start and reuses its installation token and database password on subsequent starts. Use `WRAPEO_PORT=8081 make up` if port 8080 is occupied. If you need a CLI built for this machine, run `make cli` with Go 1.27.1 to write `bin/wrapeo`.
@@ -177,4 +179,4 @@ Set `OTEL_EXPORTER_OTLP_ENDPOINT` for CLI and Core to export traces and metrics 
 
 The `wrapeo.run` trace shows package fetch, registration, local execution, and result delivery. A separate span measures the module import and `run(input)` call. The `wrapeo.operation.duration` histogram reports durations by operation. Run `WRAPEO_BENCHMARK=1 go test -count=1 -v ./integration -run '^TestMVPLatency$'` with `WRAPEO_TEST_DATABASE_URL` set to measure search and registration latency locally.
 
-CI bundles the tested Core image and Linux and macOS CLI archives for amd64 and arm64 under the revision SHA. Run `./scripts/build-cli.sh ./dist REVISION` to build CLI archives locally.
+CI bundles the tested Core and Analytics images, the company Compose bundle, and Linux and macOS CLI archives for amd64 and arm64 under the revision SHA. Tagged releases publish the images separately from the company and CLI downloads. Run `./scripts/build-cli.sh ./dist REVISION` to build CLI archives locally.

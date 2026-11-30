@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!vite.config.ts
+!tsconfig.json
+!src/**
+src/routeTree.gen.ts
+!scripts/start.mjs
+!scripts/hash-password.mjs

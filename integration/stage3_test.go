@@ -102,7 +102,7 @@ func TestStage3(t *testing.T) {
 	t.Run("Core enforces input and output schema before writing", func(t *testing.T) {
 		baseURL, _ := bins.startCore(t, testSchema(t, databaseURL))
 		const procedureSlug = "checked-values"
-		for _, env := range []string{`["wrapeo_token"]`, `["WRAPEO_EMBEDDING_API_KEY"]`, `["PGPASSWORD"]`} {
+		for _, env := range []string{`["wrapeo_token"]`, `["WRAPEO_EMBEDDING_API_KEY"]`, `["PGPASSWORD"]`, `["WRAPEO_ANALYTICS_DATABASE_URL"]`} {
 			body := packageJSON(t, runManifest(procedureSlug, "true", "true", env), source)
 			requireResponse(t, http.MethodPost, baseURL+"/v1/procedures/"+procedureSlug+"/versions", token, body, http.StatusUnprocessableEntity)
 		}

@@ -1,0 +1,94 @@
+# Install Wrapeo Core
+
+Download `wrapeo-company-VERSION.tar.gz` and `SHA256SUMS` for your version. The company package contains the Compose files and image references for Core and Analytics. Run the commands from the extracted directory on a machine with Docker Compose. [Wrapeo releases](https://github.com/funsionx/wrapeo/releases)
+
+Verify the archive against `SHA256SUMS`. If the images are private, authenticate with `docker login ghcr.io` using a classic personal access token with `read:packages` and access to the packages. GitHub makes new GHCR packages private on their first publication. For a public release, the maintainer makes both the Core and Analytics packages public in their package settings. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+
+```sh
+umask 077
+cp .env.example .env
+openssl rand -hex 32
+openssl rand -hex 32
+```
+
+Use the two values for `WRAPEO_TOKEN` and `WRAPEO_POSTGRES_PASSWORD` in `.env`. Set `WRAPEO_CORE_IMAGE` to your release image if the template has no image reference.
+
+```sh
+docker compose up -d --wait
+```
+
+Core listens on `127.0.0.1:8080` on the host. Use a reverse proxy for HTTPS and give CLI users its URL and the installation token. PostgreSQL listens within the Compose network and stores data on a persistent volume.
+
+## Build the company images locally
+
+From the repository root, build the images and then switch to the deployment directory.
+
+```sh
+docker build -t wrapeo-core:local .
+docker build -t wrapeo-analytics:local analytics
+cd deploy/company
+```
+
+For a fresh checkout, follow the setup above using `.env.example` from this directory. Set `WRAPEO_CORE_IMAGE=wrapeo-core:local` and, for Analytics, `WRAPEO_ANALYTICS_IMAGE=wrapeo-analytics:local`.
+
+## Add the Analytics dashboard
+
+Analytics lets administrators inspect procedure source and manifests, version history, and run inputs, outputs, and errors. Use a private HTTPS address and set `WRAPEO_ANALYTICS_ORIGIN` to its exact origin, for example `https://analytics.example.com`. Route it to `127.0.0.1:3000` on the host. Loopback HTTP origins are available for local testing.
+
+With bundled PostgreSQL, start Core first so it can create the SQL views. Create a separate database password and add it to `WRAPEO_ANALYTICS_DATABASE_URL` in `.env`. The command below grants the login access to the reporting views. Pass `-f compose.yaml -f compose.hybrid.yaml` to the provision script if you use the bundled hybrid configuration.
+
+```sh
+docker compose up -d --wait core
+export WRAPEO_ANALYTICS_DB_PASSWORD="$(openssl rand -hex 32)"
+sh provision-analytics.sh
+printf '\nWRAPEO_ANALYTICS_DATABASE_URL=postgres://wrapeo_analytics:%s@postgres:5432/wrapeo?sslmode=disable\n' \
+  "$WRAPEO_ANALYTICS_DB_PASSWORD" >> .env
+unset WRAPEO_ANALYTICS_DB_PASSWORD
+```
+
+Create an admin username and a password of at least 16 bytes. Run this in Bash. The hidden input is sent to the verifier generator on stdin. The host directory is private and the verifier file is readable by the container's unprivileged user.
+
+```bash
+install -d -m 0700 .secrets
+analytics_image=$(sed -n 's/^WRAPEO_ANALYTICS_IMAGE=//p' .env)
+read -r -s -p 'Analytics admin password: ' analytics_password
+printf '\n'
+printf '%s' "$analytics_password" | docker run --rm -i --entrypoint node \
+  "$analytics_image" /app/scripts/hash-password.mjs admin > .secrets/analytics-admins.json
+unset analytics_password
+chmod 0444 .secrets/analytics-admins.json
+docker compose -f compose.yaml -f compose.analytics.yaml up -d --wait
+```
+
+Open the Analytics URL and sign in. The file contains salted scrypt password verifiers. For additional administrators, generate one file per username and merge the entries into the same JSON object. To rotate a password or remove an account, replace the verifier file and recreate the Analytics container. Run a single Analytics replica. Its sessions live in memory and a restart signs everyone out.
+
+## Use a company-managed PostgreSQL database
+
+Provision a dedicated database or schema and a Core role that can apply migrations there. Set the TLS-enabled connection string in `WRAPEO_DATABASE_URL` and start Core with the external configuration.
+
+```sh
+docker compose -f compose.external.yaml up -d --wait
+```
+
+For Analytics on managed PostgreSQL, have a DBA run `analytics-role.sql` in the Wrapeo database after Core starts. Supply `WRAPEO_ANALYTICS_DB_PASSWORD` in the `psql` environment. Pass the schema with `-v wrapeo_schema=YOUR_SCHEMA` and use `-v wrapeo_reader=YOUR_ROLE` for a dedicated login unique to this installation in the cluster. Set `WRAPEO_ANALYTICS_DATABASE_URL` to the new role's TLS-enabled DSN and follow the admin verifier setup. Start both services with `docker compose -f compose.external.yaml -f compose.analytics.yaml up -d --wait`.
+
+## Add hybrid search
+
+For a fresh bundled database, use the hybrid override and set `WRAPEO_SEARCH_MODE=hybrid` and the embeddings provider settings in `.env`. Initialize `vector` in the database before starting Core.
+
+```sh
+docker compose -f compose.yaml -f compose.hybrid.yaml up -d --wait postgres
+docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
+  psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+docker compose -f compose.yaml -f compose.hybrid.yaml up -d --wait
+```
+
+From a source checkout, use `-f ../../compose.hybrid.yaml` for the override when working in `deploy/company`.
+
+An existing standard PostgreSQL installation requires a backup and a restore into the hybrid volume. Follow the [migration guide](https://github.com/funsionx/wrapeo/blob/main/docs/operations.md#migrate-an-existing-compose-installation) before switching. With managed PostgreSQL, have the DBA install `vector` in the database and use the external configuration with the hybrid and provider settings.
+
+## Upgrade
+
+Back up PostgreSQL and save the current `.env`. Use the new release's bundle, copy the current settings into its `.env`, and set `WRAPEO_CORE_IMAGE` to the new release's image reference. Start it with the same Compose files and project name. The default project name is `wrapeo`. Core applies migrations at startup. Check a known procedure and its run history after the upgrade. For recovery after a schema change, restore the pre-upgrade backup before using the older release.
+
+When upgrading to the first Analytics-compatible release on a large database, a DBA can build the run-history index before restarting Core. In the Wrapeo schema, run `CREATE INDEX CONCURRENTLY runs_started_at ON runs (started_at DESC, id DESC);` and confirm the index is valid. If the build leaves an invalid index, use `DROP INDEX CONCURRENTLY runs_started_at;` and retry. If Analytics is enabled, update `WRAPEO_ANALYTICS_IMAGE` to the matching release as well.

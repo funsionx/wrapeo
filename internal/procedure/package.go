@@ -204,7 +204,7 @@ func ReservedRunEnv(name string) bool {
 func reservedRunEnv(name string, strict bool) bool {
 	if strict {
 		name = strings.ToUpper(name)
-		if strings.HasPrefix(name, "OTEL_EXPORTER_OTLP_") {
+		if strings.HasPrefix(name, "OTEL_EXPORTER_OTLP_") || strings.HasPrefix(name, "WRAPEO_ANALYTICS_") {
 			return true
 		}
 	}

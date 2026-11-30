@@ -20,11 +20,11 @@ Search uses the procedure name and description by default. The optional hybrid m
 
 ## Quick start
 
-You have Wrapeo Core and PostgreSQL running on a VM. Your agent has a shell sandbox with Node.js 26 and outbound HTTPS access to Core and the weather API. To start a local Core for testing, run `make up`. [Local setup](docs/operations.md#run-core-locally)
+Install Core and PostgreSQL on a VM using the company deployment package. Your agent needs a shell sandbox with Node.js 26 and outbound HTTPS access to Core and the weather API. For local development, run `make up`. [Company installation](deploy/company/README.md) · [Local setup](docs/operations.md#run-core-locally)
 
 ### 1. Install the CLI in the agent's sandbox
 
-Download and unzip the `wrapeo-<revision>` artifact from a successful [Wrapeo CI run](https://github.com/funsionx/wrapeo/actions/workflows/search.yml) for your Core version. Choose the CLI `.tar.gz` for the **sandbox's** OS and architecture. The bundle includes `SHA256SUMS`. Give the agent a download link it can open, or attach the archive if GitHub requires your sign-in. You can also run `make cli` on a matching machine and attach `bin/wrapeo`. [How to download GitHub artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+Choose the CLI `.tar.gz` for the **sandbox's** OS and architecture and match the version of Core. Release downloads include `SHA256SUMS`. For a development build, use the matching CI artifact, or run `make cli` on a matching machine and attach `bin/wrapeo`. Give the agent a download link it can open or attach the archive. [Releases](https://github.com/funsionx/wrapeo/releases) · [CI builds](https://github.com/funsionx/wrapeo/actions/workflows/search.yml)
 
 Configure `WRAPEO_TOKEN` through the sandbox's secret or environment settings. Replace the placeholders and send this prompt.
 

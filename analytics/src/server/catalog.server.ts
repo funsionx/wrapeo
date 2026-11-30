@@ -1,0 +1,142 @@
+import { Pool, type QueryResultRow } from 'pg'
+import { maxPage, pageSize, recordId, type normalizeRunSearch, type RunStatus } from '../search'
+
+let pool: Pool | undefined
+
+function connection() {
+  if (pool) return pool
+  const connectionString = process.env.WRAPEO_ANALYTICS_DATABASE_URL
+  if (!connectionString) throw new Error('The Analytics database is unavailable.')
+  pool = new Pool({
+    connectionString,
+    max: 6,
+    connectionTimeoutMillis: 2000,
+    query_timeout: 5000,
+    statement_timeout: 4000,
+    application_name: 'wrapeo_analytics',
+  })
+  pool.on('error', () => console.error('Analytics lost an idle database connection.'))
+  return pool
+}
+
+async function query<Row extends QueryResultRow>(sql: string, values: unknown[] = []) {
+  try {
+    return (await connection().query<Row>(sql, values)).rows
+  } catch {
+    console.error('Analytics database query failed.')
+    throw new Error('The Analytics database is unavailable.')
+  }
+}
+
+export async function databaseReady() {
+  await query(`
+    SELECT p.id, v.id, r.id FROM analytics_procedures_v1 p
+    CROSS JOIN analytics_versions_v1 v CROSS JOIN analytics_runs_v1 r LIMIT 0
+  `)
+}
+
+export type Procedure = { id: string; slug: string; active_version_id: string | null }
+export type VersionSummary = {
+  id: string
+  procedure_id: string
+  slug: string
+  parent_version_id: string | null
+  content_digest: string
+  created_at: Date
+  is_active: boolean
+}
+type Version = VersionSummary & { manifest: string; source: string }
+
+export type RunSummary = {
+  id: string
+  version_id: string
+  procedure_id: string
+  slug: string
+  executor_kind: string
+  status: RunStatus
+  started_at: Date
+  deadline_at: Date
+  finished_at: Date | null
+}
+type Run = RunSummary & { input: string; output: string | null; error: string | null }
+
+const runColumns = 'r.id, r.version_id, r.procedure_id, r.slug, r.executor_kind, r.status, r.started_at, r.deadline_at, r.finished_at'
+const versionColumns = 'id, procedure_id, slug, parent_version_id, content_digest, created_at, is_active'
+
+function pageOf<Row>(rows: Row[], page: number) {
+  return { rows: rows.slice(0, pageSize), hasMore: page < maxPage && rows.length > pageSize }
+}
+
+function literalSubstring(q: string) {
+  return '%' + q.replace(/[\\%_]/g, '\\$&') + '%'
+}
+
+export async function overview() {
+  const [counts] = await query<{
+    procedures: string; versions: string; running: string; runs_24h: string; attention_24h: string
+  }>(`
+    SELECT (SELECT count(*) FROM analytics_procedures_v1)::text AS procedures,
+      (SELECT count(*) FROM analytics_versions_v1)::text AS versions,
+      count(*) FILTER (WHERE status = 'running' AND deadline_at > now())::text AS running,
+      count(*) FILTER (WHERE started_at >= now() - interval '24 hours')::text AS runs_24h,
+      count(*) FILTER (WHERE status IN ('failed', 'unknown') AND started_at >= now() - interval '24 hours')::text AS attention_24h
+    FROM analytics_runs_v1
+    WHERE started_at >= now() - interval '24 hours'
+  `)
+  return counts
+}
+
+export function recentRuns() {
+  return query<RunSummary>(`
+    SELECT ${runColumns} FROM analytics_runs_v1 r
+    ORDER BY started_at DESC, id DESC LIMIT 8
+  `)
+}
+
+export async function procedures(q: string, page: number) {
+  const rows = await query<Procedure>(`
+    SELECT id, slug, active_version_id FROM analytics_procedures_v1
+    WHERE ($1 = '' OR slug ILIKE $2)
+    ORDER BY slug, id LIMIT $3 OFFSET $4
+  `, [q, literalSubstring(q), pageSize + 1, (page - 1) * pageSize])
+  return pageOf(rows, page)
+}
+
+export async function versions(procedureId: string, page: number) {
+  const [procedure] = await query<Procedure>(
+    'SELECT id, slug, active_version_id FROM analytics_procedures_v1 WHERE id = $1', [procedureId],
+  )
+  if (!procedure) return null
+  const rows = await query<VersionSummary>(`
+    SELECT ${versionColumns} FROM analytics_versions_v1 WHERE procedure_id = $1
+    ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3
+  `, [procedureId, pageSize + 1, (page - 1) * pageSize])
+  return { procedure, ...pageOf(rows, page) }
+}
+
+export async function version(id: string) {
+  const [row] = await query<Version>(`
+    SELECT ${versionColumns}, manifest, source FROM analytics_versions_v1 WHERE id = $1
+  `, [id])
+  return row ?? null
+}
+
+export async function runs({ q, status, from, to, page }: ReturnType<typeof normalizeRunSearch>) {
+  const rows = await query<RunSummary>(`
+    SELECT ${runColumns} FROM analytics_runs_v1 r
+    WHERE ($1 = '' OR slug ILIKE $2 OR id = $3::uuid
+      OR version_id = $3::uuid OR procedure_id = $3::uuid)
+      AND ($4 = '' OR status = $4)
+      AND ($5::date IS NULL OR started_at >= ($5::date::timestamp AT TIME ZONE 'UTC'))
+      AND ($6::date IS NULL OR started_at < (($6::date + 1)::timestamp AT TIME ZONE 'UTC'))
+    ORDER BY started_at DESC, id DESC LIMIT $7 OFFSET $8
+  `, [q, literalSubstring(q), recordId(q), status, from || null, to || null, pageSize + 1, (page - 1) * pageSize])
+  return pageOf(rows, page)
+}
+
+export async function run(id: string) {
+  const [row] = await query<Run>(`
+    SELECT ${runColumns}, input, output, error FROM analytics_runs_v1 r WHERE id = $1
+  `, [id])
+  return row ?? null
+}

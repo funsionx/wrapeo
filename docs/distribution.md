@@ -6,7 +6,7 @@ Wrapeo will ship four independently installable packages from this repository. A
 
 - **CLI** ships `wrapeo` as a standalone archive for Linux and macOS on amd64 and arm64. It owns commands, HTTP client behavior, and local procedure execution. It connects to Core through the existing [HTTP API](../api/openapi.yaml) with `WRAPEO_URL` and `WRAPEO_TOKEN`. Node.js 26 is required for `run`. Preserve the current commands, exit codes, and JSON output.
 - **Core** ships the `wrapeo-core` container image. It owns the catalog, procedure versions, run history, and database migrations. The default installation uses standard PostgreSQL and lexical search. Hybrid search adds pgvector and an embeddings provider by configuration. OTLP export is opt-in.
-- **Analytics** ships a separate container image with a private dashboard. It reads the Wrapeo data in the company's PostgreSQL through a versioned SQL interface owned by Core. Both the bundled and externally managed PostgreSQL installations can supply that data. Core startup and CLI operations are independent of Analytics availability.
+- **Analytics** ships a separate TanStack Start container image with an admin dashboard. It reads Wrapeo data in the company's PostgreSQL through a versioned SQL interface owned by Core. Admins sign in with individually provisioned credentials and can inspect procedures, versions, and runs, including saved payloads and source. Both bundled and externally managed PostgreSQL can supply the data. Core startup and CLI operations are independent of Analytics availability.
 - **Site** ships as a standalone static site service. It explains Wrapeo and links to verified release downloads and installation docs. It deploys independently and uses public release information as its sole data source.
 
 Use the existing [CLI](../cmd/wrapeo) and [Core](../cmd/wrapeo-core) entry points to build separate artifacts. A single Go module lets these binaries continue to share procedure and run types.
@@ -22,11 +22,11 @@ Put production Compose files and an environment template under `deploy/company/`
 
 ## Analytics data contract
 
-Expose a versioned SQL view through a Core migration. Limit the view to procedure slug, pinned version ID, effective run status, and run timestamps. Grant the Analytics role `SELECT` on the view only. Provision the role during Analytics setup using the same permissions model for bundled and managed PostgreSQL.
+Expose versioned SQL views through a Core migration. The views cover the catalog and active version pointers, version metadata and ancestry, manifests and JavaScript source, and run metadata and payloads. Grant the Analytics role `SELECT` on those views only. Provision the role during Analytics setup using the same permissions model for bundled and managed PostgreSQL.
 
 Use the saved `version_id` to attribute each run to the version that executed. Preserve the existing [run status behavior](development.md#local-execution). An unfinished run past its deadline appears as `unknown`, and a late result can update the status shown in later queries. Put that status rule in one SQL definition when introducing the read interface so Core history and Analytics agree.
 
-Start with run counts by time range, status, procedure, and version. Read existing and new history using bounded time ranges and query timeouts. Check query plans against representative history before deciding whether to add an index or precomputed aggregates. Analytics can work with OTLP disabled because the run journal is its source.
+The overview shows catalog totals and recent activity. Run history can be filtered by UTC date range, status, procedure slug, or version ID. Queries use bounded pages and timeouts. Analytics can work with OTLP disabled because the run journal is its source.
 
 ## Implementation sequence
 

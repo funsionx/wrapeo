@@ -2,6 +2,8 @@
 
 The repository builds two Go binaries. `wrapeo-core` serves the HTTP API and stores the procedure catalog and run history in PostgreSQL. `wrapeo` is the client that calls that API and runs procedures in a child Node.js process on the client machine. [Agent quick start](../README.md#quick-start) · [Architecture diagram](diagrams/wrapeo-overview.drawio)
 
+The optional [Analytics app](../analytics) builds separately with TanStack Start and Node.js 26. Its file routes and loaders live in `analytics/src/routes`, typed server functions in `analytics/src/functions.ts`, and database and session logic in `analytics/src/server`. Core owns the [versioned SQL views](../internal/postgres/migrations/005_analytics_views.sql) that Analytics reads. [Company packages](distribution.md)
+
 ## Where to start
 
 - [cmd/wrapeo/main.go](../cmd/wrapeo/main.go) parses CLI arguments and dispatches commands. For execution, follow `executeRun` in [cmd/wrapeo/runs.go](../cmd/wrapeo/runs.go). The shared HTTP client lives in [cmd/wrapeo/client.go](../cmd/wrapeo/client.go).
@@ -73,3 +75,5 @@ unset WRAPEO_TEST_DATABASE_URL WRAPEO_TEST_NODE26
 Tests create separate schemas in the test database. Set `WRAPEO_TEST_HYBRID_DATABASE_URL` to a disposable PostgreSQL database with `vector` installed in `public` to include hybrid tests. CI uses an HTTP stub for embeddings. [CI workflow](../.github/workflows/search.yml) · [Real-model benchmark](operations.md#measure-search-quality)
 
 For an HTTP or CLI change, exercise the affected flow and update [OpenAPI](../api/openapi.yaml). The integration tests cover [publication and export](../integration/stage1_test.go), [search](../integration/stage2_test.go), [execution](../integration/stage3_test.go), [retry behavior](../integration/stage4_test.go), and [versioning and history](../integration/stage5_test.go). CI also runs a [smoke test against a fresh Compose installation](../scripts/smoke.py).
+
+For Analytics, run `npm ci --ignore-scripts`, `npm test`, and `npm run build` from `analytics/` with Node.js 26. To start it locally, provision a reader role with the [company setup SQL](../deploy/company/analytics-role.sql), create the verifier file with `node scripts/hash-password.mjs USERNAME` and a password on stdin, and set `WRAPEO_ANALYTICS_DATABASE_URL`, `WRAPEO_ANALYTICS_ADMINS_FILE`, and `WRAPEO_ANALYTICS_ORIGIN`. Use `http://127.0.0.1:3000` for a local origin. Run `npm start` to serve the production bundle. CI signs in to the packaged app and reads real CLI run records. [Analytics smoke test](../scripts/smoke-analytics.py) · [Deployment instructions](../deploy/company/README.md#add-the-analytics-dashboard)

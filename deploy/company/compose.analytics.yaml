@@ -1,0 +1,29 @@
+services:
+  analytics:
+    image: ${WRAPEO_ANALYTICS_IMAGE:?set WRAPEO_ANALYTICS_IMAGE}
+    depends_on:
+      core:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      WRAPEO_ANALYTICS_DATABASE_URL: ${WRAPEO_ANALYTICS_DATABASE_URL:?set WRAPEO_ANALYTICS_DATABASE_URL}
+      WRAPEO_ANALYTICS_ORIGIN: ${WRAPEO_ANALYTICS_ORIGIN:?set WRAPEO_ANALYTICS_ORIGIN}
+      WRAPEO_ANALYTICS_ADMINS_FILE: /run/wrapeo/analytics-admins.json
+    ports:
+      - "127.0.0.1:${WRAPEO_ANALYTICS_PORT:-3000}:3000"
+    volumes:
+      - type: bind
+        source: ${WRAPEO_ANALYTICS_ADMINS_FILE:-./.secrets/analytics-admins.json}
+        target: /run/wrapeo/analytics-admins.json
+        read_only: true
+        bind:
+          create_host_path: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r => { if (!r.ok) process.exitCode = 1 })"]
+      interval: 3s
+      timeout: 3s
+      retries: 15

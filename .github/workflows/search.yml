@@ -57,6 +57,10 @@ jobs:
       WRAPEO_TOKEN: wrapeo-smoke-token
       WRAPEO_POSTGRES_PASSWORD: wrapeo-smoke-db
       WRAPEO_REVISION: ${{ github.sha }}
+      WRAPEO_ANALYTICS_ORIGIN: http://127.0.0.1:3000
+      WRAPEO_ANALYTICS_DB_PASSWORD: wrapeo-smoke-analytics-db
+      WRAPEO_ANALYTICS_DATABASE_URL: postgres://wrapeo_analytics:wrapeo-smoke-analytics-db@postgres:5432/wrapeo?sslmode=disable
+      ANALYTICS_SMOKE_PASSWORD: Wrapeo test dashboard password
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -69,36 +73,55 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Build Core and CLI
-        env:
-          CGO_ENABLED: 0
+      - name: Build and unpack the company and CLI packages
         run: |
+          image="wrapeo-core:$WRAPEO_REVISION"
+          analytics="wrapeo-analytics:$WRAPEO_REVISION"
+          docker build --build-arg WRAPEO_REVISION="$WRAPEO_REVISION" -t "$image" .
+          ./scripts/build-cli.sh dist "$WRAPEO_REVISION"
+          bash scripts/build-company.sh dist "$WRAPEO_REVISION" "$image" "$analytics"
           mkdir -p bin
-          go build -trimpath -o bin/wrapeo-core ./cmd/wrapeo-core
-          go build -trimpath -o bin/wrapeo ./cmd/wrapeo
+          tar -xzf "dist/wrapeo-$WRAPEO_REVISION-linux-amd64.tar.gz" -C bin
+          tar -xzf "dist/wrapeo-company-$WRAPEO_REVISION.tar.gz" -C dist
+          printf 'WRAPEO_CORE_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          printf 'WRAPEO_ANALYTICS_IMAGE=%s\n' "$analytics" >> "$GITHUB_ENV"
+          printf 'COMPANY_COMPOSE=dist/wrapeo-company-%s/compose.yaml\n' "$WRAPEO_REVISION" >> "$GITHUB_ENV"
       - name: Start a fresh Compose installation
-        run: docker compose up --build --wait --wait-timeout 60
+        run: docker compose -f "$COMPANY_COMPOSE" up --wait --wait-timeout 60
       - name: Validate OpenAPI and exercise the release CLI
         run: |
           python -m pip install openapi-spec-validator==0.9.0
           python scripts/smoke.py --cli bin/wrapeo
-      - name: Package CLI releases and the tested Core image
+      - name: Build and exercise the Analytics package
+        run: |
+          npm ci --ignore-scripts --prefix analytics
+          npm test --prefix analytics
+          docker build --tag "$WRAPEO_ANALYTICS_IMAGE" analytics
+          company=$(dirname "$COMPANY_COMPOSE")
+          sh "$company/provision-analytics.sh" -f "$COMPANY_COMPOSE"
+          install -d -m 0700 "$company/.secrets"
+          printf '%s' "$ANALYTICS_SMOKE_PASSWORD" | docker run --rm -i --entrypoint node \
+            "$WRAPEO_ANALYTICS_IMAGE" /app/scripts/hash-password.mjs smoke-admin > "$company/.secrets/analytics-admins.json"
+          chmod 0444 "$company/.secrets/analytics-admins.json"
+          docker compose -f "$COMPANY_COMPOSE" -f "$company/compose.analytics.yaml" up -d --wait --wait-timeout 60
+          python scripts/smoke-analytics.py --cli bin/wrapeo
+      - name: Save the tested images and archive checksums
         shell: bash
         run: |
-          ./scripts/build-cli.sh dist "$WRAPEO_REVISION"
-          image="wrapeo-core:$WRAPEO_REVISION"
-          docker image tag "$(docker compose images -q core)" "$image"
-          docker image save "$image" | gzip > "dist/wrapeo-core-$WRAPEO_REVISION-linux-amd64.tar.gz"
+          docker image save "$WRAPEO_CORE_IMAGE" | gzip > "dist/wrapeo-core-$WRAPEO_REVISION-linux-amd64.tar.gz"
+          docker image save "$WRAPEO_ANALYTICS_IMAGE" | gzip > "dist/wrapeo-analytics-$WRAPEO_REVISION-linux-amd64.tar.gz"
           (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
           name: wrapeo-${{ github.sha }}
-          path: dist/
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
           compression-level: 0
           if-no-files-found: error
-      - name: Show Core logs on failure
-        if: failure()
-        run: docker compose logs core
+      - name: Show company stack logs on failure
+        if: ${{ failure() && env.COMPANY_COMPOSE != '' }}
+        run: docker compose -f "$COMPANY_COMPOSE" -f "$(dirname "$COMPANY_COMPOSE")/compose.analytics.yaml" logs core analytics
       - name: Remove the test stack
-        if: always()
-        run: docker compose down --volumes
+        if: ${{ always() && env.COMPANY_COMPOSE != '' }}
+        run: docker compose -f "$COMPANY_COMPOSE" down --volumes --remove-orphans

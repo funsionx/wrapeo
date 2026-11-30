@@ -1,0 +1,8 @@
+node_modules/
+.output/
+.nitro/
+.tanstack/
+dist/
+.env*
+admins.json
+/src/routeTree.gen.ts

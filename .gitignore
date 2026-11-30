@@ -7,3 +7,5 @@
 /docs/plans/
 /docs/specs/
 /docs/research/
+/deploy/company/.env
+/deploy/company/.secrets/

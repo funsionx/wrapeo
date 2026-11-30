@@ -15,10 +15,8 @@ var ErrRunConflict = errors.New("run ID or result conflicts with the recorded ru
 // Read compact JSON, since JSONB can expand a short exponent into hundreds of digits.
 // An expired unfinished run is projected as unknown. Its stored state can still
 // accept a result, unlike a recorded terminal outcome.
-const expiredRun = `status = 'running' AND deadline_at <= statement_timestamp()`
-const runStatusSQL = `CASE WHEN ` + expiredRun + ` THEN 'unknown' ELSE status END`
-const runErrorSQL = `CASE WHEN ` + expiredRun + ` THEN
-    '{"code":"deadline_exceeded","message":"no result received before the run deadline"}'::jsonb ELSE error END`
+const runStatusSQL = `wrapeo_run_status_v1(status, deadline_at)`
+const runErrorSQL = `wrapeo_run_error_v1(status, deadline_at, error)`
 const runColumns = `id, version_id, executor_kind,
     ` + runStatusSQL + `, input_json, output_json, ` + runErrorSQL + `, started_at, deadline_at, finished_at`
 

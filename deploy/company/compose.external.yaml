@@ -1,0 +1,8 @@
+name: wrapeo
+services:
+  core:
+    extends:
+      file: compose.core.yaml
+      service: core
+    environment:
+      WRAPEO_DATABASE_URL: ${WRAPEO_DATABASE_URL:?set WRAPEO_DATABASE_URL}
