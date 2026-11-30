@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"wrapeo/internal/embedding"
-	"wrapeo/internal/postgres"
+	"wrapeo/packages/core/internal/embedding"
+	"wrapeo/packages/core/internal/postgres"
 )
 
 func (h *Hybrid) RunWorker(ctx context.Context) {

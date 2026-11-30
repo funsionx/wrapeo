@@ -7,9 +7,9 @@ import (
 	"io"
 	"net/http"
 
-	"wrapeo/internal/postgres"
 	"wrapeo/internal/procedure"
 	"wrapeo/internal/runlog"
+	"wrapeo/packages/core/internal/postgres"
 
 	"github.com/jackc/pgx/v5"
 )

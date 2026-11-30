@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"wrapeo/internal/embedding"
+	"wrapeo/packages/core/internal/embedding"
 )
 
 func TestEmbeddingContract(t *testing.T) {

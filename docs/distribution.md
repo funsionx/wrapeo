@@ -9,11 +9,11 @@ Wrapeo will ship four independently installable packages from this repository. A
 - **Analytics** ships a separate TanStack Start container image with an admin dashboard. It reads Wrapeo data in the company's PostgreSQL through a versioned SQL interface owned by Core. Admins sign in with individually provisioned credentials and can inspect procedures, versions, and runs, including saved payloads and source. Both bundled and externally managed PostgreSQL can supply the data. Core startup and CLI operations are independent of Analytics availability.
 - **Site** ships as a standalone static site service. It explains Wrapeo and links to verified release downloads and installation docs. It deploys independently and uses public release information as its sole data source.
 
-Use the existing [CLI](../cmd/wrapeo) and [Core](../cmd/wrapeo-core) entry points to build separate artifacts. A single Go module lets these binaries continue to share procedure and run types.
+The applications live in [packages/](../packages). [CLI](../packages/cli) and [Core](../packages/core) build separate artifacts and share the root Go module. Shared procedure, run, and telemetry code lives in [internal/](../internal). [Analytics](../packages/analytics) builds from its own Node.js package, and [Site](../packages/site) has a directory reserved for its separate deployment.
 
 ## Company installation
 
-Put production Compose files and an environment template under `deploy/company/` and package them with setup and upgrade instructions. Pin image versions in the release bundle. The root [Compose](../compose.yaml) and [Makefile](../Makefile) continue to serve the source-based local demo.
+The release bundle includes the [company Compose files](../deploy/company), an environment template, and installation instructions. The root [Compose](../compose.yaml) and [Makefile](../Makefile) serve the source-based local demo, including optional Analytics.
 
 - `compose.yaml` starts Core and bundled PostgreSQL with a persistent volume. PostgreSQL stays on the internal network. The company exposes Core over HTTPS for its CLI users.
 - The optional `compose.analytics.yaml` adds Analytics to the base stack. Use `docker compose -f compose.yaml -f compose.analytics.yaml up -d --wait` for the three-service installation. Analytics waits for the Core schema to be ready and uses its own read-only database credentials. The dashboard stays behind company access control.

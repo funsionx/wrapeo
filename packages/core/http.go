@@ -14,9 +14,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"wrapeo/internal/postgres"
 	"wrapeo/internal/procedure"
 	"wrapeo/internal/telemetry"
+	"wrapeo/packages/core/internal/postgres"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

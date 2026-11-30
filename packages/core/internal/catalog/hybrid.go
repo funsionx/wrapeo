@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"wrapeo/internal/embedding"
-	"wrapeo/internal/postgres"
 	"wrapeo/internal/procedure"
+	"wrapeo/packages/core/internal/embedding"
+	"wrapeo/packages/core/internal/postgres"
 )
 
 type Hybrid struct {

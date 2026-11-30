@@ -298,11 +298,14 @@ func build(t *testing.T) binaries {
 	t.Helper()
 	dir := t.TempDir()
 	bins := binaries{core: filepath.Join(dir, "wrapeo-core"), cli: filepath.Join(dir, "wrapeo")}
-	for _, binary := range []string{bins.core, bins.cli} {
-		cmd := exec.Command("go", "build", "-o", binary, "./cmd/"+filepath.Base(binary))
+	for _, target := range []struct{ binary, source string }{
+		{bins.core, "./packages/core"},
+		{bins.cli, "./packages/cli"},
+	} {
+		cmd := exec.Command("go", "build", "-o", target.binary, target.source)
 		cmd.Dir = ".."
 		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", filepath.Base(binary), err, output)
+			t.Fatalf("build %s: %v\n%s", target.source, err, output)
 		}
 	}
 	return bins

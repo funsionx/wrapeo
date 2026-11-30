@@ -1,5 +1,6 @@
 /.env
 /.env.*
+/.wrapeo-demo/
 /bin/
 /dist/
 /wrapeo

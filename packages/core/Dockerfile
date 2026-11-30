@@ -2,11 +2,11 @@ FROM --platform=$BUILDPLATFORM golang:1.27.1-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY cmd/wrapeo-core ./cmd/wrapeo-core
+COPY packages/core ./packages/core
 COPY internal ./internal
 ARG TARGETOS
 ARG TARGETARCH
-RUN GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=0 go build -trimpath -o /wrapeo-core ./cmd/wrapeo-core
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=0 go build -trimpath -o /wrapeo-core ./packages/core
 
 FROM scratch
 ARG WRAPEO_REVISION=unknown

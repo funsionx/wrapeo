@@ -14,8 +14,8 @@ import (
 
 	"wrapeo/internal/procedure"
 	"wrapeo/internal/runlog"
-	"wrapeo/internal/runner"
 	"wrapeo/internal/telemetry"
+	"wrapeo/packages/cli/internal/runner"
 
 	"go.opentelemetry.io/otel/trace"
 )

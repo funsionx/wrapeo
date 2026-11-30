@@ -14,7 +14,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def smoke(cli):
+def smoke(cli, username):
     origin = os.environ["WRAPEO_ANALYTICS_ORIGIN"]
     opener = build_opener(NoRedirect())
     run = json.loads(subprocess.check_output([cli, "runs", "hello", "--limit", "1"], timeout=15))["runs"][0]
@@ -51,7 +51,7 @@ def smoke(cli):
     body, headers = request(run_path, 307)
     require(urlsplit(headers["Location"]).path == "/sign-in" and b"Hi, Wrapeo!" not in body,
             "a private deep link did not redirect to sign-in")
-    credentials = {"username": "smoke-admin", "password": os.environ["ANALYTICS_SMOKE_PASSWORD"]}
+    credentials = {"username": username, "password": os.environ["ANALYTICS_SMOKE_PASSWORD"]}
     request("/sign-in", 403, form=credentials, from_origin="https://example.invalid")
     _, rejected = request("/sign-in", 303, form={**credentials, "password": "wrong"}, from_origin=origin)
     require(rejected["Location"] == "/sign-in?notice=invalid" and not rejected.get("Set-Cookie"),
@@ -85,4 +85,6 @@ def smoke(cli):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True)
-    smoke(parser.parse_args().cli)
+    parser.add_argument("--username", default="smoke-admin")
+    args = parser.parse_args()
+    smoke(args.cli, args.username)

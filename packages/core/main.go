@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"wrapeo/internal/catalog"
-	"wrapeo/internal/embedding"
-	"wrapeo/internal/postgres"
 	"wrapeo/internal/telemetry"
+	"wrapeo/packages/core/internal/catalog"
+	"wrapeo/packages/core/internal/embedding"
+	"wrapeo/packages/core/internal/postgres"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )

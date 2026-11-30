@@ -1,9 +1,8 @@
 *
-!Dockerfile
 !go.mod
 !go.sum
-!cmd/
-!cmd/wrapeo-core/
-!cmd/wrapeo-core/**
+!packages/
+!packages/core/
+!packages/core/**
 !internal/
 !internal/**

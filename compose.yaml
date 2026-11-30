@@ -2,6 +2,7 @@ services:
   core:
     build:
       context: .
+      dockerfile: packages/core/Dockerfile
       args:
         WRAPEO_REVISION: ${WRAPEO_REVISION:-unknown}
     depends_on:

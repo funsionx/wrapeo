@@ -77,7 +77,7 @@ jobs:
         run: |
           image="wrapeo-core:$WRAPEO_REVISION"
           analytics="wrapeo-analytics:$WRAPEO_REVISION"
-          docker build --build-arg WRAPEO_REVISION="$WRAPEO_REVISION" -t "$image" .
+          docker build -f packages/core/Dockerfile --build-arg WRAPEO_REVISION="$WRAPEO_REVISION" -t "$image" .
           ./scripts/build-cli.sh dist "$WRAPEO_REVISION"
           bash scripts/build-company.sh dist "$WRAPEO_REVISION" "$image" "$analytics"
           mkdir -p bin
@@ -94,12 +94,12 @@ jobs:
           python scripts/smoke.py --cli bin/wrapeo
       - name: Check Analytics formatting, lint, and test coverage
         run: |
-          npm ci --ignore-scripts --prefix analytics
-          npm run check --prefix analytics
-          npm run test:coverage --prefix analytics
+          npm ci --ignore-scripts --prefix packages/analytics
+          npm run check --prefix packages/analytics
+          npm run test:coverage --prefix packages/analytics
       - name: Build and exercise the Analytics package
         run: |
-          docker build --tag "$WRAPEO_ANALYTICS_IMAGE" analytics
+          docker build --tag "$WRAPEO_ANALYTICS_IMAGE" packages/analytics
           company=$(dirname "$COMPANY_COMPOSE")
           sh "$company/provision-analytics.sh" -f "$COMPANY_COMPOSE"
           install -d -m 0700 "$company/.secrets"

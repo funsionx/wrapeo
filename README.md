@@ -20,7 +20,7 @@ Search uses the procedure name and description by default. The optional hybrid m
 
 ## Quick start
 
-Install Core and PostgreSQL on a VM using the company deployment package. Your agent needs a shell sandbox with Node.js 26 and outbound HTTPS access to Core and the weather API. For local development, run `make up`. [Company installation](deploy/company/README.md) · [Local setup](docs/operations.md#run-core-locally)
+Install Core and PostgreSQL on a VM using the company deployment package. Your agent needs a shell sandbox with Node.js 26 and outbound HTTPS access to Core and the weather API. To try Wrapeo locally, run `make up` for Core and PostgreSQL or `make analytics-up` to include the admin dashboard. [Company installation](deploy/company/README.md) · [Local setup](docs/operations.md#run-core-locally)
 
 ### 1. Install the CLI in the agent's sandbox
 

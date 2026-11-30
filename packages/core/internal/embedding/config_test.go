@@ -3,7 +3,7 @@ package embedding_test
 import (
 	"testing"
 
-	"wrapeo/internal/embedding"
+	"wrapeo/packages/core/internal/embedding"
 )
 
 func TestProfileIdentity(t *testing.T) {

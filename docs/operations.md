@@ -17,7 +17,13 @@ set +a
 export WRAPEO_URL="http://127.0.0.1:${WRAPEO_PORT:-8080}"
 ```
 
-Run `make down` to stop the local stack and keep its database volume.
+### Include the admin dashboard
+
+Run `make analytics-up` from the repository root to start Core, PostgreSQL, and Analytics with the same local Core database. It creates a read-only database login and an `admin` account for the dashboard. The command prints the dashboard URL and the path to its generated password. For the default project, open `http://127.0.0.1:3000` and read the password with `cat .wrapeo-demo/wrapeo-demo/admin-password`.
+
+Use `WRAPEO_ANALYTICS_PORT=3001 make analytics-up` to choose a different port. Rerunning the command recreates the Analytics container with the saved credentials and starts fresh browser sessions. Run `make down` to stop the local stack and keep its database volume.
+
+Set `DEMO_PROJECT` to run a separate local stack. Choose distinct Core and Analytics ports when running stacks side by side, and use the same project name with `make down`.
 
 ## Configuration
 
@@ -163,7 +169,7 @@ ALTER ROLE wrapeo_app IN DATABASE wrapeo SET search_path = wrapeo_app, public;
 Set `WRAPEO_TOKEN`, `WRAPEO_SEARCH_MODE=hybrid`, the model settings, and your TLS-enabled `WRAPEO_DATABASE_URL` in `.env.wrapeo-core`. If the database uses a private CA, mount its certificate in the container and set `sslrootcert` in the DSN.
 
 ```sh
-docker build -t wrapeo-core:local .
+docker build -f packages/core/Dockerfile -t wrapeo-core:local .
 docker run --name wrapeo-core --env-file .env.wrapeo-core \
   -e WRAPEO_LISTEN_ADDR=0.0.0.0:8080 \
   -p 127.0.0.1:8080:8080 wrapeo-core:local

@@ -24,8 +24,8 @@ Core listens on `127.0.0.1:8080` on the host. Use a reverse proxy for HTTPS and 
 From the repository root, build the images and then switch to the deployment directory.
 
 ```sh
-docker build -t wrapeo-core:local .
-docker build -t wrapeo-analytics:local analytics
+docker build -f packages/core/Dockerfile -t wrapeo-core:local .
+docker build -t wrapeo-analytics:local packages/analytics
 cd deploy/company
 ```
 
