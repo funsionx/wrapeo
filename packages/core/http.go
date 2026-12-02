@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,42 +28,28 @@ type api struct {
 
 const candidatePublicationRoute = "POST /v1/procedures/{slug}/versions/{parent}/candidate"
 
-func newHandler(store postgres.Store, find func(context.Context, string) ([]procedure.SearchResult, error), token, candidateToken string) http.Handler {
+func newHandler(store postgres.Store, find func(context.Context, string) ([]procedure.SearchResult, error), token, candidateToken, managerToken string) http.Handler {
 	api := api{store: store, find: find}
 	mux := http.NewServeMux()
-	route := func(pattern, operation string, handler http.HandlerFunc) {
+	policies := make(map[string]string)
+	route := func(pattern, operation, policy string, handler http.HandlerFunc) {
+		policies[pattern] = policy
 		mux.HandleFunc(pattern, telemetry.Handler("wrapeo.core."+operation, handler))
 	}
-	route("GET /v1/procedures", "search", api.search)
-	route("POST /v1/procedures/{slug}/versions", "publish", api.publish)
-	route(candidatePublicationRoute, "publish_candidate", api.publishCandidateSource)
-	route("GET /v1/procedures/{slug}/versions/{version}", "export", api.export)
-	route("PUT /v1/procedures/{slug}/active", "activate", api.activate)
-	route("POST /v1/runs", "register_run", api.registerRun)
-	route("GET /v1/runs", "list_runs", api.listRuns)
-	route("PUT /v1/runs/{id}/result", "finish_run", api.finishRun)
-	route("GET /v1/runs/{id}", "inspect_run", api.inspectRun)
-	expected := sha256.Sum256([]byte(token))
-	scoped := sha256.Sum256([]byte(candidateToken))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		scheme, value, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		provided := sha256.Sum256([]byte(value))
-		bearer := ok && strings.EqualFold(scheme, "Bearer")
-		if bearer && subtle.ConstantTimeCompare(expected[:], provided[:]) == 1 {
-			mux.ServeHTTP(w, r)
-			return
-		}
-		if !bearer || candidateToken == "" || subtle.ConstantTimeCompare(scoped[:], provided[:]) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="wrapeo"`)
-			respondError(w, http.StatusUnauthorized, "invalid installation token")
-			return
-		}
-		if _, pattern := mux.Handler(r); pattern != candidatePublicationRoute {
-			respondError(w, http.StatusForbidden, "credential only permits candidate source publication")
-			return
-		}
-		mux.ServeHTTP(w, r)
-	})
+	route("GET /v1/procedures", "search", scopeRead, api.search)
+	route("POST /v1/procedures/{slug}/versions", "publish", scopePublish, api.publish)
+	route(candidatePublicationRoute, "publish_candidate", scopePublish, api.publishCandidateSource)
+	route("GET /v1/procedures/{slug}/versions/{version}", "export", scopeRead, api.export)
+	route("PUT /v1/procedures/{slug}/active", "activate", scopeActivate, api.activate)
+	route("POST /v1/runs", "register_run", scopeRun, api.registerRun)
+	route("GET /v1/runs", "list_runs", scopeRun, api.listRuns)
+	route("PUT /v1/runs/{id}/result", "finish_run", scopeRun, api.finishRun)
+	route("GET /v1/runs/{id}", "inspect_run", scopeRun, api.inspectRun)
+	route("GET /v1/auth/whoami", "whoami", policyIdentity, api.whoami)
+	route("GET /v1/auth/agent-tokens", "list_agent_tokens", policyManage, api.listAgentTokens)
+	route("POST /v1/auth/agent-tokens", "create_agent_token", policyManage, api.createAgentToken)
+	route("DELETE /v1/auth/agent-tokens/{id}", "revoke_agent_token", policyManage, api.revokeAgentToken)
+	return api.authorize(mux, policies, token, candidateToken, managerToken)
 }
 
 func (a api) search(w http.ResponseWriter, r *http.Request) {

@@ -211,7 +211,7 @@ func reservedRunEnv(name string, strict bool) bool {
 	switch name {
 	case "WRAPEO_TOKEN", "WRAPEO_DATABASE_URL", "WRAPEO_POSTGRES_PASSWORD":
 		return true
-	case "WRAPEO_CANDIDATE_TOKEN", "WRAPEO_EMBEDDING_API_KEY", "PGPASSWORD", "POSTGRES_PASSWORD":
+	case "WRAPEO_CANDIDATE_TOKEN", "WRAPEO_AGENT_ADMIN_TOKEN", "WRAPEO_EMBEDDING_API_KEY", "PGPASSWORD", "POSTGRES_PASSWORD":
 		// Legacy exports remain readable. The current publish and run paths
 		// both reject the full list.
 		return strict

@@ -1,11 +1,23 @@
 import { Link, Outlet } from '@tanstack/react-router'
-import { Activity, LayoutDashboard, ListTree, LogOut } from 'lucide-react'
+import {
+  Activity,
+  KeyRound,
+  LayoutDashboard,
+  ListTree,
+  LogOut,
+} from 'lucide-react'
 import { Brand } from '@/shared/ui/Brand'
 
 const navLink =
   'flex min-h-[42px] items-center gap-[11px] rounded-[6px] px-[.78rem] text-[.88rem] font-[615] text-muted no-underline hover:bg-nav-hover hover:text-accent-hover data-[status=active]:bg-active data-[status=active]:text-accent-hover mobile:gap-[6px] mobile:px-[.58rem]'
 
-export function AdminShell({ username }: { username: string }) {
+export function AdminShell({
+  username,
+  canManageAgentTokens,
+}: {
+  username: string
+  canManageAgentTokens: boolean
+}) {
   return (
     <div className="grid min-h-dvh grid-cols-[234px_minmax(0,1fr)] compact:grid-cols-[201px_minmax(0,1fr)] mobile:block">
       <a
@@ -17,7 +29,7 @@ export function AdminShell({ username }: { username: string }) {
       <aside className="sticky top-0 flex h-dvh flex-col gap-[42px] border-r border-line bg-sidebar px-[17px] pt-[26px] pb-[18px] mobile:relative mobile:grid mobile:h-auto mobile:grid-cols-[minmax(0,1fr)_auto] mobile:gap-x-[9px] mobile:gap-y-[14px] mobile:border-r-0 mobile:border-b mobile:px-[16px] mobile:pt-[14px] mobile:pb-[8px]">
         <Brand />
         <nav
-          className="grid gap-[4px] mobile:col-span-full mobile:row-start-2 mobile:flex"
+          className="grid gap-[4px] mobile:col-span-full mobile:row-start-2 mobile:flex mobile:flex-wrap"
           aria-label="Analytics"
         >
           <Link
@@ -45,6 +57,16 @@ export function AdminShell({ username }: { username: string }) {
             <Activity size={17} aria-hidden />
             Runs
           </Link>
+          {canManageAgentTokens && (
+            <Link
+              className={navLink}
+              to="/agent-tokens"
+              activeProps={{ 'aria-current': 'page' }}
+            >
+              <KeyRound size={17} aria-hidden />
+              Agent tokens
+            </Link>
+          )}
         </nav>
         <form
           method="post"

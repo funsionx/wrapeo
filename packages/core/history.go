@@ -38,7 +38,7 @@ func (a api) listRuns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	runs, err := a.store.ListRuns(r.Context(), slug, cursor, limit+1)
+	runs, err := a.store.ListRuns(r.Context(), slug, cursor, limit+1, agentOwner(r.Context()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		respondError(w, http.StatusNotFound, "procedure not found")
 		return

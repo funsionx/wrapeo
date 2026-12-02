@@ -11,7 +11,7 @@ sh init-env.sh
 docker compose up -d --wait
 ```
 
-Core listens on `127.0.0.1:8080` on the host. Use a reverse proxy for HTTPS. Give CLI users its URL and transfer `WRAPEO_TOKEN` from `.env` into their agent sandbox's secret settings. PostgreSQL listens within the Compose network and stores data on a persistent volume.
+Core listens on `127.0.0.1:8080` on the host. Use a reverse proxy for HTTPS. The generated `WRAPEO_TOKEN` provides installation-wide API access for operators. For routine agent access, [enable agent tokens](#enable-agent-tokens) and give each sandbox a separate credential. PostgreSQL listens within the Compose network and stores data on a persistent volume.
 
 ## Build the company images locally
 
@@ -59,6 +59,17 @@ Open the Analytics URL and sign in. The file contains salted scrypt password ver
 ### Enable candidate publication
 
 Analytics starts with viewing access. To enable **Edit source**, set `WRAPEO_ANALYTICS_CORE_URL=http://core:8080` for the private Compose connection and set `WRAPEO_ANALYTICS_PUBLISHERS` to the comma-separated usernames allowed to publish. Create a separate `WRAPEO_CANDIDATE_TOKEN` in `.env`, for example with `printf '\nWRAPEO_CANDIDATE_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env`. Restart using the same Compose files. Core accepts this token only for publishing a source edit as a candidate. Its existing manifest, active version, and run history stay intact. The browser uses its Analytics session, and Analytics keeps its read-only PostgreSQL role.
+
+### Enable agent tokens
+
+Set `WRAPEO_ANALYTICS_CORE_URL=http://core:8080` for the private Compose connection and set `WRAPEO_ANALYTICS_TOKEN_ADMINS=admin` or a comma-separated list of the Analytics usernames that can issue and revoke tokens. Generate the dedicated server credential once and recreate Core and Analytics with the same Compose files.
+
+```sh
+printf '\nWRAPEO_AGENT_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
+docker compose -f compose.yaml -f compose.analytics.yaml up -d --wait
+```
+
+Core and the Analytics server share this credential only for token management. Signing into Analytics continues to use the administrator's own username and password. From **Agent tokens**, issue separate credentials for individual sandboxes, assign only the permissions they need, and share the displayed values through sandbox secrets. Postgres stores a hash and metadata for each token. Revoke a lost token in Analytics and issue a replacement. [CLI authentication and permissions](https://github.com/funsionx/wrapeo/blob/main/docs/operations.md#authenticate-the-cli)
 
 ## Use a company-managed PostgreSQL database
 

@@ -26,38 +26,39 @@ func (s Store) VersionManifest(ctx context.Context, versionID string) (json.RawM
 	return manifest, err
 }
 
-func (s Store) RegisterRun(ctx context.Context, request runlog.Registration) (runlog.Record, bool, error) {
+func (s Store) RegisterRun(ctx context.Context, request runlog.Registration, owner *string) (runlog.Record, bool, error) {
 	row := s.DB.QueryRow(ctx, `
-		INSERT INTO runs (id, version_id, executor_kind, status, input_json, started_at, deadline_at)
-		VALUES ($1, $2, $3, 'running', $4, now(), now() + $5::integer * interval '1 millisecond')
+		INSERT INTO runs (id, version_id, executor_kind, status, input_json, started_at, deadline_at, agent_token_id)
+		VALUES ($1, $2, $3, 'running', $4, now(), now() + $5::integer * interval '1 millisecond', $6)
 		ON CONFLICT (id) DO NOTHING
-		RETURNING `+runColumns, request.RunID, request.VersionID, request.ExecutorKind, request.Input, request.TimeoutMS)
+		RETURNING `+runColumns, request.RunID, request.VersionID, request.ExecutorKind, request.Input, request.TimeoutMS, owner)
 	record, err := scanRun(row)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return record, err == nil, err
 	}
 	// The conflicting insert has committed by the time ON CONFLICT returns.
-	record, err = s.Run(ctx, request.RunID)
+	record, err = s.Run(ctx, request.RunID, owner)
 	if err == nil && !record.MatchesRegistration(request) {
 		err = ErrRunConflict
 	}
 	return record, false, err
 }
 
-func (s Store) Run(ctx context.Context, id string) (runlog.Record, error) {
-	return scanRun(s.DB.QueryRow(ctx, `SELECT `+runColumns+` FROM runs WHERE id = $1`, id))
+func (s Store) Run(ctx context.Context, id string, owner *string) (runlog.Record, error) {
+	return scanRun(s.DB.QueryRow(ctx, `
+		SELECT `+runColumns+` FROM runs WHERE id = $1 AND ($2::uuid IS NULL OR agent_token_id = $2)`, id, owner))
 }
 
-func (s Store) FinishRun(ctx context.Context, id string, result runlog.Result) (runlog.Record, error) {
+func (s Store) FinishRun(ctx context.Context, id string, result runlog.Result, owner *string) (runlog.Record, error) {
 	row := s.DB.QueryRow(ctx, `
 		UPDATE runs SET status = $2, output_json = $3, error = $4, finished_at = now()
-		WHERE id = $1 AND status = 'running'
-		RETURNING `+runColumns, id, result.Status, result.Output, result.Error)
+		WHERE id = $1 AND status = 'running' AND ($5::uuid IS NULL OR agent_token_id = $5)
+		RETURNING `+runColumns, id, result.Status, result.Output, result.Error, owner)
 	record, err := scanRun(row)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return record, err
 	}
-	record, err = s.Run(ctx, id)
+	record, err = s.Run(ctx, id, owner)
 	if err == nil && !record.MatchesResult(result) {
 		err = ErrRunConflict
 	}

@@ -7,10 +7,12 @@ import { renderToReadableStream } from 'react-dom/server'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { Procedure, Run, Version } from '@/entities/catalog'
 import { guest, session } from '@/features/admin-session'
+import { loadAgentTokens } from './api/agent-tokens'
 import * as catalog from './api/catalog'
 import { getRouter } from './router'
 
 vi.mock('./styles/index.css?url', () => ({ default: '/test-analytics.css' }))
+vi.mock('./api/agent-tokens', () => ({ loadAgentTokens: vi.fn() }))
 vi.mock('./api/catalog', () => ({
   loadOverview: vi.fn(),
   loadActivity: vi.fn(),
@@ -91,7 +93,10 @@ async function render(path: string) {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(session).mockResolvedValue({ username: 'operator' })
+  vi.mocked(session).mockResolvedValue({
+    username: 'operator',
+    canManageAgentTokens: false,
+  })
   vi.mocked(guest).mockResolvedValue(undefined)
 })
 
@@ -299,4 +304,75 @@ test('renders run duration, status, lineage, and conditional output and error co
   expect(running).toContain('This run is still running.')
   expect(running).toContain('This run has no stored error.')
   expect(running).toContain('—')
+})
+
+test('renders authorized token administration with least-privilege defaults and safe metadata', async () => {
+  vi.mocked(catalog.loadOverview).mockResolvedValue({
+    procedures: '0',
+    versions: '0',
+    running: '0',
+    runs_24h: '0',
+    attention_24h: '0',
+  })
+  vi.mocked(catalog.loadActivity).mockResolvedValue([])
+  expect(await render('/')).not.toContain('href="/agent-tokens"')
+  vi.mocked(session).mockResolvedValue({
+    username: 'operator',
+    canManageAgentTokens: true,
+  })
+
+  vi.mocked(loadAgentTokens).mockResolvedValue({
+    data: {
+      tokens: [
+        {
+          id: runId,
+          name: 'Release agent',
+          scopes: ['catalog:read'],
+          created_at: '2026-01-10T00:00:00Z',
+          expires_at: '9999-12-31T00:00:00Z',
+        },
+        {
+          id: procedureId,
+          name: 'Old job',
+          scopes: ['runs:execute'],
+          created_at: '2000-01-01T00:00:00Z',
+          expires_at: '2000-02-01T00:00:00Z',
+        },
+        {
+          id: versionId,
+          name: 'Revoked job',
+          scopes: ['versions:publish'],
+          created_at: '2000-01-01T00:00:00Z',
+          expires_at: '2000-02-01T00:00:00Z',
+          revoked_at: '2000-01-02T00:00:00Z',
+        },
+      ],
+      next_cursor: runId,
+    },
+  })
+
+  const html = await render('/agent-tokens')
+  expect(html).toContain('href="/agent-tokens"')
+  expect(html).toContain('Create a token')
+  expect(html).toContain(
+    'type="number" min="1" max="90" step="1" required="" name="ttl_days" value="7"',
+  )
+  expect(html.match(/checked=""/g)).toHaveLength(2)
+  expect(html).toContain('Revoke Release agent')
+  expect(html).not.toContain('Revoke Old job')
+  expect(html).toContain('Expired')
+  expect(html).toContain('Revoked')
+  expect(html).toContain(`/agent-tokens?cursor=${runId}`)
+  expect(html).not.toContain('New agent token')
+  expect(html).not.toContain('WRAPEO_TOKEN')
+
+  vi.mocked(loadAgentTokens).mockResolvedValue({ data: { tokens: [] } })
+  expect(await render(`/agent-tokens?cursor=${runId}`)).toContain(
+    'No more tokens',
+  )
+  expect(loadAgentTokens).toHaveBeenLastCalledWith({ data: runId })
+  expect(await render('/agent-tokens')).toContain('No tokens issued yet')
+
+  vi.mocked(loadAgentTokens).mockResolvedValue({ error: 'unavailable' })
+  expect(await render('/agent-tokens')).toContain('Could not load agent tokens')
 })

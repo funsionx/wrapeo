@@ -12,6 +12,8 @@ type commandHelp struct {
 }
 
 var commands = []commandHelp{
+	{"auth", "login | status | logout", "Sign in to Core or manage local credentials.", "auth login --url https://core.example.com",
+		"JSON authentication status."},
 	{"publish", "DIR [--parent ID]", "Publish a package or a candidate.", "publish ./weather-outlook",
 		"JSON receipt with version_id and content_digest."},
 	{"find", "QUERY [--json]", "Search the catalog of active versions.", `find "weather forecast"`,
@@ -44,6 +46,10 @@ func helpTopic(args []string) (string, bool) {
 }
 
 func printHelp(topic string) error {
+	if topic == "auth" {
+		_, err := fmt.Print(authUsage)
+		return err
+	}
 	if topic == "" {
 		var help strings.Builder
 		fmt.Fprintln(&help, usage)

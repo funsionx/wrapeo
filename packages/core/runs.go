@@ -34,7 +34,8 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 	}
 	// Check the identity first on a replay, even if the proposed version ID is
 	// unknown or its schema would reject the changed input.
-	existing, err := a.store.Run(r.Context(), request.RunID)
+	owner := agentOwner(r.Context())
+	existing, err := a.store.Run(r.Context(), request.RunID, owner)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		if err == nil && !existing.MatchesRegistration(request) {
 			err = postgres.ErrRunConflict
@@ -49,7 +50,7 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 	if !a.checkRunSchema(w, r, request.VersionID, "input_schema", request.Input) {
 		return
 	}
-	record, created, err := a.store.RegisterRun(r.Context(), request)
+	record, created, err := a.store.RegisterRun(r.Context(), request, owner)
 	if err != nil {
 		runStoreError(w, "register run", err)
 		return
@@ -106,7 +107,7 @@ func (a api) finishRun(w http.ResponseWriter, r *http.Request) {
 	if result.Status == runlog.Succeeded && !a.checkRunSchema(w, r, record.VersionID, "output_schema", result.Output) {
 		return
 	}
-	finished, err := a.store.FinishRun(r.Context(), record.RunID, result)
+	finished, err := a.store.FinishRun(r.Context(), record.RunID, result, agentOwner(r.Context()))
 	if err != nil {
 		runStoreError(w, "finish run", err)
 		return
@@ -126,7 +127,7 @@ func (a api) loadRun(w http.ResponseWriter, r *http.Request) (runlog.Record, boo
 		respondError(w, http.StatusBadRequest, "run ID must be a UUID")
 		return runlog.Record{}, false
 	}
-	record, err := a.store.Run(r.Context(), id)
+	record, err := a.store.Run(r.Context(), id, agentOwner(r.Context()))
 	if err != nil {
 		runStoreError(w, "read run", err)
 	}
@@ -156,10 +157,14 @@ func normalizeRunValue(w http.ResponseWriter, value json.RawMessage) (json.RawMe
 }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, request any) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, procedure.MaxBodyBytes))
+	return decodeRequestLimit(w, r, request, procedure.MaxBodyBytes, "request exceeds 8 MiB")
+}
+
+func decodeRequestLimit(w http.ResponseWriter, r *http.Request, request any, maxBytes int64, limitMessage string) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
 	var limit *http.MaxBytesError
 	if errors.As(err, &limit) {
-		respondError(w, http.StatusRequestEntityTooLarge, "request exceeds 8 MiB")
+		respondError(w, http.StatusRequestEntityTooLarge, limitMessage)
 		return false
 	}
 	if err != nil || jsonv2.Unmarshal(body, request, jsonv2.RejectUnknownMembers(true)) != nil {

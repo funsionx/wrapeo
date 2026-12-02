@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,6 +20,7 @@ import (
 type client struct {
 	baseURL *url.URL
 	token   string
+	source  string
 	http    *http.Client
 }
 
@@ -31,30 +32,35 @@ type coreResponseError struct {
 	status  int
 	method  string
 	message string
-	local   bool
+	source  string
 }
 
 func (e *coreResponseError) Error() string { return e.message }
 
 func newClient() (client, error) {
-	token := os.Getenv("WRAPEO_TOKEN")
-	if token == "" {
-		return client{}, fmt.Errorf("set WRAPEO_TOKEN to the installation token")
+	return (authStore{}).credentials(os.Getenv("WRAPEO_URL"), os.Getenv("WRAPEO_TOKEN"))
+}
+
+func makeClient(baseURL, token, source string, strict bool) (client, error) {
+	strict = strict || strings.HasPrefix(token, "wea_")
+	parsed, err := parseCoreURL(baseURL, strict)
+	if err != nil {
+		return client{}, err
 	}
-	baseURL := os.Getenv("WRAPEO_URL")
-	if baseURL == "" {
-		baseURL = "http://127.0.0.1:8080"
-	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
-		parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return client{}, fmt.Errorf("WRAPEO_URL must be an HTTP(S) URL without credentials, query or fragment")
+	var transport http.RoundTripper
+	if strict && parsed.Scheme == "http" {
+		// Insecure requests are allowed only for a direct loopback connection.
+		direct := http.DefaultTransport.(*http.Transport).Clone()
+		direct.Proxy = nil
+		transport = direct
 	}
 	return client{
 		baseURL: parsed,
 		token:   token,
+		source:  source,
 		http: &http.Client{
-			Timeout: 30 * time.Second,
+			Transport: transport,
+			Timeout:   30 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -86,31 +92,45 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return &retryableRequestError{err}
+		switch {
+		case errors.Is(err, context.Canceled):
+			return &retryableRequestError{context.Canceled}
+		case errors.Is(err, context.DeadlineExceeded):
+			return &retryableRequestError{context.DeadlineExceeded}
+		default:
+			return &retryableRequestError{errors.New("could not connect to Core or read its response headers")}
+		}
 	}
 	defer resp.Body.Close()
+	_, identityRequest := result.(*authIdentity)
 	if resp.StatusCode == http.StatusUnauthorized {
 		origin := url.URL{Scheme: c.baseURL.Scheme, Host: c.baseURL.Host}
-		host := c.baseURL.Hostname()
+		kind := "installation token"
+		if strings.HasPrefix(c.token, "wea_") {
+			kind = "agent token"
+		}
 		return &coreResponseError{
 			status:  resp.StatusCode,
 			method:  method,
-			message: fmt.Sprintf("Core at %s returned HTTP 401 (installation token rejected)", origin.String()),
-			local:   strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback(),
+			message: fmt.Sprintf("Core at %s returned HTTP 401 (%s rejected)", origin.String(), kind),
+			source:  c.source,
 		}
+	}
+	if identityRequest && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Core returned HTTP %d for the authentication check", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, procedure.MaxBodyBytes+1))
 	if err != nil {
-		return &retryableRequestError{err}
+		return &retryableRequestError{errors.New("could not read the Core response body")}
 	}
 	if len(data) > procedure.MaxBodyBytes {
 		return fmt.Errorf("Core response exceeds 8 MiB")
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		var failure struct{ Error string }
-		message := fmt.Sprintf("Core returned HTTP %s", resp.Status)
+		message := fmt.Sprintf("Core returned HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
-			message = fmt.Sprintf("Core returned HTTP %d: %s", resp.StatusCode, failure.Error)
+			message = fmt.Sprintf("Core returned HTTP %d: %s", resp.StatusCode, strings.ReplaceAll(failure.Error, c.token, "[redacted]"))
 		}
 		err := &coreResponseError{status: resp.StatusCode, method: method, message: message}
 		switch resp.StatusCode {
@@ -122,6 +142,9 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 		}
 	}
 	if err := json.Unmarshal(data, result); err != nil {
+		if identityRequest {
+			return fmt.Errorf("invalid Core authentication response")
+		}
 		return &retryableRequestError{fmt.Errorf("decode Core response: %w", err)}
 	}
 	return nil

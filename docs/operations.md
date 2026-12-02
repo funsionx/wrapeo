@@ -6,35 +6,64 @@ For a company server, use the release Compose bundle. It supports bundled or com
 
 ## Run Core locally
 
-From the repository root, run `make demo` with Docker Compose, `openssl`, Go 1.27.1, and Node.js 26. It starts Core and PostgreSQL, builds the CLI, and runs an offline checklist example. The example uses the same published version on each invocation and records a new run. Use `make up` for the services alone or `make cli` to build `bin/wrapeo`.
-
-The first start creates a private `.env.demo`. The local helper looks up the Core port in the selected Compose project, loads the token for a single CLI invocation, and leaves your shell environment untouched. Node.js 26 must be on `PATH` for `run`.
+Start the services and build the CLI from the repository root. Docker Compose and `openssl` are needed for startup, Go 1.27.1 for the CLI build, and Node.js 26 for running procedures.
 
 ```sh
-sh scripts/wrapeo-local.sh find demo-checklist
-sh scripts/wrapeo-local.sh runs demo-checklist
-
-DEMO_PROJECT=wrapeo-alt WRAPEO_PORT=8081 make demo
-DEMO_PROJECT=wrapeo-alt sh scripts/wrapeo-local.sh find demo-checklist
+make up
+make cli
 ```
+
+For a Core-only setup, use the installation token generated in the private `.env.local` file. Load just that token into your shell and point the CLI to the port published by Compose. The explicit URL and token pair is enough to authenticate.
+
+```sh
+export WRAPEO_URL=http://127.0.0.1:8080
+export WRAPEO_TOKEN="$(sed -n 's/^WRAPEO_TOKEN=//p' .env.local)"
+./bin/wrapeo auth status
+```
+
+Existing checkouts with `.env.demo` and no `.env.local` reuse the original credentials and Compose project. Read the token from `.env.demo` in that case. Use the same `COMPOSE_PROJECT_NAME` for subsequent commands if you previously chose a custom project name.
 
 ### Include the admin dashboard
 
-Run `make analytics-up` from the repository root to start Core, PostgreSQL, and Analytics with the same local Core database. It creates a read-only database login, an `admin` account, and a separate Core credential for publishing candidates from the editor. The command prints the dashboard URL and the path to its generated password. For the default project, open `http://127.0.0.1:3000` and read the password with `cat .wrapeo-demo/wrapeo-demo/admin-password`.
+Use `make analytics-up` to start Core, PostgreSQL, and Analytics together. It creates an `admin` account and prints the dashboard URL and the password file path. On a fresh checkout the default dashboard address is `http://127.0.0.1:3000` and the password file is `.wrapeo-local/wrapeo-local/admin-password`. Sign in and issue a scoped agent token to use with the CLI. [Step-by-step local example](../README.md#try-locally)
+
+Open the printed dashboard URL before signing in. The sign-in page redirects local hostname aliases on the same port to that address. The form accepts submissions from the configured origin.
+
+If `auth login` returns HTTP 401, Core rejected the credential it received. The login command uses `WRAPEO_TOKEN` from the current shell when set. Run `unset WRAPEO_URL WRAPEO_TOKEN` and retry using a current token from **Agent tokens** at the hidden prompt. For a terminal without a keychain, inject `WRAPEO_TOKEN` as described under CLI authentication.
 
 Use `WRAPEO_ANALYTICS_PORT=3001 make analytics-up` to choose a different port. Rerunning the command recreates the Analytics container with the saved credentials and starts fresh browser sessions. Run `make down` to stop the local stack and keep its database volume.
 
-Set `DEMO_PROJECT` to run a separate local stack. Choose distinct Core and Analytics ports when running stacks side by side, and use the same project name with `make down`.
+Set `COMPOSE_PROJECT_NAME` to run a separate local stack. Choose distinct `WRAPEO_PORT` and `WRAPEO_ANALYTICS_PORT` values when running stacks side by side, and use the same project name with `make down`.
 
 ## Configuration
 
-- `WRAPEO_TOKEN` is the installation token shared by the CLI and Core. Put Core behind an HTTPS endpoint for remote access.
+- `WRAPEO_TOKEN` configures the installation credential on Core. On the CLI, the same variable can hold an individual agent token. Put Core behind an HTTPS endpoint for remote access.
 - `WRAPEO_CANDIDATE_TOKEN` is an optional separate credential for the Analytics server. It can publish source edits as candidates. [Publication setup](../deploy/company/README.md#enable-candidate-publication)
+- `WRAPEO_AGENT_ADMIN_TOKEN` is an optional server credential used by Analytics to issue, list and revoke agent tokens in Core. `WRAPEO_ANALYTICS_TOKEN_ADMINS` lists the Analytics accounts allowed to manage them. [Agent token setup](../deploy/company/README.md#enable-agent-tokens)
 - `WRAPEO_POSTGRES_PASSWORD` sets the PostgreSQL password in Compose. Reuse it when restarting an existing database volume.
 - `WRAPEO_PORT` sets the host port for Compose and defaults to `8080`. Set `WRAPEO_URL` for the CLI, which defaults to `http://127.0.0.1:8080`.
 - `WRAPEO_LISTEN_ADDR` sets the address for standalone Core and defaults to `127.0.0.1:8080`. Compose listens on `0.0.0.0:8080` inside the container and publishes the host port on loopback.
 - `WRAPEO_DATABASE_URL` connects Core to an external PostgreSQL database. The base Compose file sets `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE` for its own database.
 - `WRAPEO_RUN_TIMEOUT` budgets registration and execution. The default is 30 seconds. Values from 1 ms to 5 minutes are accepted.
+
+## Authenticate the CLI
+
+1. Sign in to Analytics as an authorized token administrator. In **Agent tokens**, issue a named token for the person, agent, or automation that needs it. Choose the permissions and validity period from 1 to 90 days. Copy the token while the page displays it.
+2. Set `WRAPEO_TOKEN` in the agent sandbox's secret settings and make it available to each CLI process. On an interactive workstation, run the login command and paste the token at the hidden prompt. `--token-stdin` reads one token from a secret provider on stdin. The prompted and stdin modes require a working OS keychain.
+3. Run `wrapeo auth login --url https://core.example.com`. It presents the existing token to Core and prints the identity and permissions returned by Core. Login remembers the verified Core URL. In environment mode the CLI saves a fingerprint for that token and URL, and the token stays in the sandbox secret store. Run login again when you replace the injected token. On a workstation with a keychain, the keychain holds the token.
+
+Run `wrapeo auth status` to recheck the credential with Core. Run `wrapeo auth logout` to remove local login state and its keychain entry. In environment mode, also remove the injected secret to prevent further use. To disable a token for everyone who holds it, revoke it in Analytics. Core checks expiration and revocation when authenticating each request.
+
+For CI, setting both `WRAPEO_URL` and `WRAPEO_TOKEN` connects directly without a login profile. The pair takes precedence over a saved login. Managed agent tokens require HTTPS except on loopback.
+
+| Scope | Allows |
+| --- | --- |
+| `catalog:read` | Find procedures and download their source and manifests. |
+| `runs:execute` | Register, report and inspect runs owned by this token. `wrapeo run` also needs `catalog:read` to fetch the package. |
+| `versions:publish` | Publish new procedures and candidate versions. The first version of a new procedure becomes active immediately. |
+| `versions:activate` | Switch the active version of an existing procedure. |
+
+Catalog, publication and activation permissions apply to the whole Core installation. Runs belong to the token that registered them. A replacement token starts with its own journal access. Administrators can still inspect prior runs in Analytics.
 
 ## CLI help and hints
 
@@ -79,8 +108,8 @@ The default is lexical search. Setting `WRAPEO_SEARCH_MODE=hybrid` adds semantic
 Run the Compose commands below with your installation's project name and environment file. Set these Compose options for the local project created by `make up`.
 
 ```sh
-export COMPOSE_PROJECT_NAME=wrapeo-demo
-export COMPOSE_ENV_FILES=.env.demo
+export COMPOSE_PROJECT_NAME=wrapeo-local
+export COMPOSE_ENV_FILES=.env.local
 ```
 
 ### Configure an embeddings provider

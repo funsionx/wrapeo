@@ -1,5 +1,5 @@
 {
-  "slug": "demo-checklist",
+  "slug": "checklist",
   "description": "Summarize checklist progress and list unfinished items without external services.",
   "format_version": 1,
   "runtime": "node26-esm",

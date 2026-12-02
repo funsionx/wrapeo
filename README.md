@@ -22,13 +22,35 @@ Search uses the procedure name and description by default. The optional hybrid m
 
 ### Try locally
 
-From a checkout, with Docker Compose, Go, Node.js 26, and `openssl` available, run `make demo`.
+1. From the repository root, with Docker Compose, Go, Node.js 26, and `openssl` installed, start the services and build the CLI.
 
-The demo starts Core and PostgreSQL, builds the CLI, publishes an offline checklist, finds it, runs it, and prints its history. The result reports two of three tasks complete, with `Send the summary` remaining. Run it again to add a new run to the same procedure. [Local commands and dashboard](docs/operations.md#run-core-locally)
+   ```sh
+   make analytics-up
+   make cli
+   ```
+
+2. Open the Analytics URL printed by `make analytics-up` and sign in as `admin` with the password in the printed file. In **Agent tokens**, create a token with `catalog:read`, `runs:execute`, and `versions:publish`. Copy the token and paste it at the CLI's hidden prompt.
+
+   ```sh
+   unset WRAPEO_URL WRAPEO_TOKEN
+   ./bin/wrapeo auth login --url http://127.0.0.1:8080
+   ./bin/wrapeo auth status
+   ```
+
+3. Publish the offline checklist, find it, run it with the supplied input, and read its history.
+
+   ```sh
+   ./bin/wrapeo publish ./examples/checklist
+   ./bin/wrapeo find checklist
+   ./bin/wrapeo run checklist --input ./examples/checklist/input.json
+   ./bin/wrapeo runs checklist
+   ```
+
+   The result reports two of three tasks complete, with `Send the summary` remaining. You can also inspect the run in Analytics. [Local settings and Core-only startup](docs/operations.md#run-core-locally)
 
 ### Connect an agent
 
-Deploy Core on a company server and give your agent access to its HTTPS URL. Add the installation token as `WRAPEO_TOKEN` in the agent sandbox's secret settings. The agent needs a shell and Node.js 26 to run procedures. [Company installation](deploy/company/README.md)
+Deploy Core on a company server and give your agent its HTTPS URL. As an Analytics administrator, open **Agent tokens** and issue a token with `catalog:read` and `runs:execute`. For the publishing example below, also select `versions:publish`. Save the token as `WRAPEO_TOKEN` in the agent sandbox's secret settings. Analytics shows the value once. The agent needs a shell and Node.js 26. [Company installation](deploy/company/README.md#enable-agent-tokens)
 
 Choose the CLI `.tar.gz` for the **sandbox's** OS and architecture and match the version of Core. Release downloads include `SHA256SUMS`. For a development build, use the matching CI artifact, or run `make cli` on a matching machine and attach `bin/wrapeo`. Give the agent a download link it can open or attach the archive. [Releases](https://github.com/funsionx/wrapeo/releases) · [CI builds](https://github.com/funsionx/wrapeo/actions/workflows/search.yml)
 
@@ -38,10 +60,9 @@ Replace the archive URL and Core address in this prompt.
 Download the Wrapeo CLI archive from CLI_ARCHIVE_URL into your sandbox, or
 use the CLI file I attached. Extract an archive if needed and put wrapeo on
 your PATH.
-Set WRAPEO_URL to https://core.example.com and use the WRAPEO_TOKEN already
-provided in your environment. Verify that wrapeo --help and node --version
-work and that Node reports v26. Keep the token in the sandbox environment
-and out of your replies.
+Run wrapeo auth login --url https://core.example.com using the WRAPEO_TOKEN
+already supplied by the sandbox. Report the connection and permissions
+without printing the token. Check that node --version reports v26.
 If you need command syntax, check wrapeo COMMAND --help.
 ```
 

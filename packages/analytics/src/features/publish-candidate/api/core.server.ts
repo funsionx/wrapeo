@@ -1,8 +1,7 @@
 import { recordId } from '@/entities/catalog'
+import { type CoreConnection, coreOrigin } from '@/shared/config/core.server'
 import { readBoundedText } from '@/shared/lib/bounded-text.server'
 import type { Candidate, PublicationError } from '../model/publication'
-
-type CoreConnection = { origin: string; token: string }
 
 export function publisherConnection(username: string): CoreConnection | null {
   const publishers = (process.env.WRAPEO_ANALYTICS_PUBLISHERS ?? '')
@@ -11,23 +10,9 @@ export function publisherConnection(username: string): CoreConnection | null {
   if (!username || !publishers.includes(username)) return null
 
   const token = process.env.WRAPEO_CANDIDATE_TOKEN
-  const address = process.env.WRAPEO_ANALYTICS_CORE_URL
-  if (!token || /\s/.test(token) || !address) return null
-  try {
-    const url = new URL(address)
-    if (
-      !['http:', 'https:'].includes(url.protocol) ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      url.pathname !== '/'
-    )
-      return null
-    return { origin: url.origin, token }
-  } catch {
-    return null
-  }
+  const origin = coreOrigin(process.env.WRAPEO_ANALYTICS_CORE_URL)
+  if (!token || /\s/.test(token) || !origin) return null
+  return { origin, token }
 }
 
 export async function publishToCore(

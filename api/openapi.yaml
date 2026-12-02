@@ -6,7 +6,173 @@ servers:
   - url: http://127.0.0.1:8080
 security:
   - installationToken: []
+  - agentToken: []
 paths:
+  /v1/auth/whoami:
+    get:
+      operationId: getCredentialIdentity
+      summary: Verify the presented installation or agent credential
+      description: Returns the credential's identity. Agent credentials require no additional scope for this operation. The response is not cacheable.
+      responses:
+        '200':
+          description: The authenticated credential identity.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [kind]
+                    properties:
+                      kind:
+                        const: installation
+                  - type: object
+                    required: [kind, id, name, scopes, expires_at]
+                    properties:
+                      kind:
+                        const: agent
+                      id:
+                        type: string
+                        format: uuid
+                      name:
+                        type: string
+                      scopes:
+                        $ref: '#/components/schemas/AgentScopes'
+                      expires_at:
+                        type: string
+                        format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/auth/agent-tokens:
+    get:
+      operationId: listAgentTokens
+      summary: List agent token metadata, including expired and revoked tokens
+      description: Returns up to 50 records, newest first. Responses are not cacheable.
+      security:
+        - agentManagerToken: []
+      parameters:
+        - name: cursor
+          in: query
+          description: The next_cursor from an earlier page.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Token metadata. The final page omits next_cursor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens]
+                properties:
+                  tokens:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AgentToken'
+                  next_cursor:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: createAgentToken
+      summary: Issue an expiring agent credential
+      description: This response is the only time Core returns the bearer value. Responses are not cacheable.
+      security:
+        - agentManagerToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, scopes, ttl_days]
+              properties:
+                name:
+                  type: string
+                  description: From 1 to 80 Unicode characters after trimming, without control characters.
+                scopes:
+                  $ref: '#/components/schemas/AgentScopes'
+                ttl_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 90
+      responses:
+        '201':
+          description: Metadata and the new bearer value.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credential, token]
+                properties:
+                  credential:
+                    $ref: '#/components/schemas/AgentToken'
+                  token:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: The request exceeded 4 KiB.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/auth/agent-tokens/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: revokeAgentToken
+      summary: Revoke an agent token
+      description: Subsequent requests using this credential fail authentication. Repeating the operation returns the original revocation time. Responses are not cacheable.
+      security:
+        - agentManagerToken: []
+      responses:
+        '200':
+          description: The revoked token's identity and revocation time.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, revoked_at]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  revoked_at:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The token ID does not exist.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /v1/procedures:
     get:
       operationId: findProcedures
@@ -20,6 +186,7 @@ paths:
         Exact slugs bypass the embedding provider. An unavailable provider or unfinished
         indexing falls back to lexical search. The response format is the same in both modes.
         Returns at most 50 results, or an empty array when nothing matches.
+        Agent credentials require catalog:read.
       parameters:
         - name: q
           in: query
@@ -42,6 +209,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -51,7 +220,7 @@ paths:
     post:
       operationId: publishProcedureVersion
       summary: Publish a first version or a candidate for an existing procedure
-      description: The first version becomes active. With parent_version_id set, the parent must belong to the same slug and the new version is a candidate. Replaying the same package for the same parent returns the existing version.
+      description: The first version becomes active. With parent_version_id set, the parent must belong to the same slug and the new version is a candidate. Replaying the same package for the same parent returns the existing version. Agent credentials require versions:publish.
       requestBody:
         required: true
         content:
@@ -93,6 +262,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/VersionNotFound'
         '409':
@@ -130,6 +301,7 @@ paths:
     get:
       operationId: getProcedureVersion
       summary: Export a procedure package by active alias or version ID
+      description: Agent credentials require catalog:read.
       responses:
         '200':
           description: The exported files and the concrete version identity.
@@ -141,6 +313,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           description: The procedure or the requested version was not found.
           content:
@@ -162,10 +336,11 @@ paths:
     post:
       operationId: publishCandidateSource
       summary: Publish revised JavaScript against an existing version
-      description: Core copies the parent's manifest and publishes an inactive candidate under the same procedure. Replaying the same edit for the same parent returns the existing version. The optional candidate token is valid only on this operation.
+      description: Core copies the parent's manifest and publishes an inactive candidate under the same procedure. Replaying the same edit for the same parent returns the existing version. The optional candidate token is valid only on this operation. Agent credentials require versions:publish.
       security:
         - installationToken: []
         - candidateToken: []
+        - agentToken: []
       requestBody:
         required: true
         content:
@@ -195,6 +370,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/VersionNotFound'
         '413':
@@ -218,6 +395,7 @@ paths:
     put:
       operationId: activateProcedureVersion
       summary: Set the active version if the expected version is still active
+      description: Agent credentials require versions:activate.
       requestBody:
         required: true
         content:
@@ -235,6 +413,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/VersionNotFound'
         '409':
@@ -252,7 +432,7 @@ paths:
     get:
       operationId: listRuns
       summary: List journal entries across every version of a procedure
-      description: Results sort by started_at and then run_id, both descending. Use inspectRun to read the input and output of an entry.
+      description: Results sort by started_at and then run_id, both descending. Use inspectRun to read the input and output of an entry. Agent credentials require runs:execute and see only their own runs.
       parameters:
         - name: procedure
           in: query
@@ -283,6 +463,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           description: The procedure was not found.
           content:
@@ -294,7 +476,7 @@ paths:
     post:
       operationId: registerRun
       summary: Register a local run for a concrete procedure version
-      description: The input is validated against the version before creation. Replaying the same registration returns the current record with HTTP 200. Different registration data for the same run ID returns HTTP 409.
+      description: The input is validated against the version before creation. Replaying the same registration returns the current record with HTTP 200. Different registration data for the same run ID returns HTTP 409. Agent credentials require runs:execute and receive HTTP 404 if a run ID is owned by someone else.
       requestBody:
         required: true
         content:
@@ -310,6 +492,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/RunNotFound'
         '409':
@@ -327,7 +511,7 @@ paths:
     get:
       operationId: inspectRun
       summary: Read the journal record of a run
-      description: An unfinished run past its deadline is reported as unknown with error code deadline_exceeded and no finished_at. A late result can complete it.
+      description: An unfinished run past its deadline is reported as unknown with error code deadline_exceeded and no finished_at. A late result can complete it. Agent credentials require runs:execute and can only read runs they own.
       responses:
         '200':
           $ref: '#/components/responses/RunRecord'
@@ -335,6 +519,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/RunNotFound'
         '500':
@@ -346,7 +532,7 @@ paths:
     put:
       operationId: finishRun
       summary: Record a final result for a registered run
-      description: An unfinished run accepts a result even after its deadline. A success is validated against the pinned version's output schema. Validation errors leave the run open for a corrected result. Replaying an identical recorded result returns the same record, including finished_at.
+      description: An unfinished run accepts a result even after its deadline. A success is validated against the pinned version's output schema. Validation errors leave the run open for a corrected result. Replaying an identical recorded result returns the same record, including finished_at. Agent credentials require runs:execute and can only record results for runs they own.
       requestBody:
         required: true
         content:
@@ -360,6 +546,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/RunNotFound'
         '409':
@@ -380,6 +568,14 @@ components:
       type: http
       scheme: bearer
       description: Optional dedicated bearer token configured through WRAPEO_CANDIDATE_TOKEN for candidate source publication only.
+    agentToken:
+      type: http
+      scheme: bearer
+      description: Expiring bearer credential issued for one agent, with permissions specified by the issuing administrator.
+    agentManagerToken:
+      type: http
+      scheme: bearer
+      description: Dedicated server credential configured through WRAPEO_AGENT_ADMIN_TOKEN solely for managing agent tokens.
   parameters:
     RunID:
       name: id
@@ -395,6 +591,34 @@ components:
       schema:
         $ref: '#/components/schemas/Slug'
   schemas:
+    AgentScopes:
+      type: array
+      minItems: 1
+      maxItems: 4
+      uniqueItems: true
+      items:
+        type: string
+        enum: ['catalog:read', 'runs:execute', 'versions:publish', 'versions:activate']
+    AgentToken:
+      type: object
+      required: [id, name, scopes, created_at, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        scopes:
+          $ref: '#/components/schemas/AgentScopes'
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
     RunValue:
       description: A JSON value of at most 1 MiB, including on canonicalization. Strings cannot contain NUL, numbers must retain their value, and object keys must be unique.
     RunRegistration:
@@ -544,7 +768,7 @@ components:
             pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
             not:
               anyOf:
-                - enum: [WRAPEO_TOKEN, WRAPEO_DATABASE_URL, WRAPEO_POSTGRES_PASSWORD, WRAPEO_EMBEDDING_API_KEY, PGPASSWORD, POSTGRES_PASSWORD]
+                - enum: [WRAPEO_TOKEN, WRAPEO_DATABASE_URL, WRAPEO_POSTGRES_PASSWORD, WRAPEO_CANDIDATE_TOKEN, WRAPEO_AGENT_ADMIN_TOKEN, WRAPEO_EMBEDDING_API_KEY, PGPASSWORD, POSTGRES_PASSWORD]
                 - pattern: '^[Oo][Tt][Ee][Ll]_[Ee][Xx][Pp][Oo][Rr][Tt][Ee][Rr]_[Oo][Tt][Ll][Pp]_'
     ProcedureSchema:
       description: A self-contained JSON Schema. Draft 2020-12 is the default when $schema is absent.
@@ -648,12 +872,18 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Unauthorized:
-      description: The installation token is missing or invalid.
+      description: The credential is missing, invalid, expired or revoked.
       headers:
         WWW-Authenticate:
           schema:
             type: string
             example: 'Bearer realm="wrapeo"'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: The authenticated credential does not allow this operation.
       content:
         application/json:
           schema:

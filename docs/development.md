@@ -9,7 +9,7 @@ The optional [Analytics app](../packages/analytics) builds separately with TanSt
 ## Where to start
 
 - [packages/cli/main.go](../packages/cli/main.go) parses CLI arguments and dispatches commands. For execution, follow `executeRun` in [packages/cli/runs.go](../packages/cli/runs.go). The shared HTTP client lives in [packages/cli/client.go](../packages/cli/client.go).
-- [packages/core/main.go](../packages/core/main.go) loads settings, applies migrations, selects the search mode, and starts the HTTP server. [http.go](../packages/core/http.go) registers routes, checks bearer tokens, and handles packages. [runs.go](../packages/core/runs.go) handles registration and completion. [history.go](../packages/core/history.go) lists runs.
+- [packages/core/main.go](../packages/core/main.go) loads settings, applies migrations, selects the search mode, and starts the HTTP server. [http.go](../packages/core/http.go) registers routes and their required permissions. [auth.go](../packages/core/auth.go) authenticates credentials and manages agent tokens. [runs.go](../packages/core/runs.go) handles registration and completion. [history.go](../packages/core/history.go) lists runs.
 - [internal/procedure](../internal/procedure) handles package and JSON Schema validation, canonical JSON, and content digests. [internal/runlog](../internal/runlog) defines run requests, statuses, records, and matching rules for retries.
 - [Core storage](../packages/core/internal/postgres) owns SQL, migrations, and storage operations. [Core catalog](../packages/core/internal/catalog) coordinates hybrid search and background indexing. [Embeddings client](../packages/core/internal/embedding) reads model settings and calls the embeddings API.
 - [packages/cli/internal/runner/runner.go](../packages/cli/internal/runner/runner.go) prepares files and environment variables and starts Node.js. The embedded [runner.mjs](../packages/cli/internal/runner/runner.mjs) loads `main.mjs`, calls `run(input)`, and writes the result to a temporary file. [internal/telemetry](../internal/telemetry) connects CLI and Core traces and handles optional OTLP export.
@@ -17,6 +17,10 @@ The optional [Analytics app](../packages/analytics) builds separately with TanSt
 [OpenAPI](../api/openapi.yaml) defines the external contract. The [integration tests](../integration) build both binaries and exercise their public interfaces against PostgreSQL.
 
 ## Follow a request
+
+### CLI authentication
+
+`wrapeo auth login` sends the supplied token to `GET /v1/auth/whoami` before saving a connection profile. The CLI keeps interactive tokens in the OS keychain and uses the injected environment value in sandboxes. Core matches the request's route to its required scope and checks agent token expiry and revocation against PostgreSQL. A verified token ID scopes run registration, history and results in storage. Analytics issues and revokes tokens through a separate Core credential, while its database login only reads reporting views. [CLI authentication](../packages/cli/auth.go) · [Core authorization](../packages/core/auth.go) · [Token management](../packages/analytics/src/features/manage-agent-tokens)
 
 ### Publication and activation
 
@@ -32,7 +36,7 @@ Versions are immutable. The digest covers the canonical manifest and the exact J
 4. The CLI sends the result to `PUT /v1/runs/{id}/result`. A network retry keeps the original run ID and request body. An identical delivery returns the existing record. Different content for that ID returns `409`. Retries only deliver HTTP requests.
 5. Core presents unfinished runs past their deadline as `unknown`. The SQL read query derives this status. An unfinished record can still accept a late result. Once the executor has delivered a terminal outcome, the ordinary retry rules apply.
 
-History includes every version of a procedure. Results sort by `started_at` and then `run_id`, both descending. The cursor includes both values, so equal timestamps remain pageable. `runs` returns summaries, while `inspect` returns the complete input and output. [CLI execution](../packages/cli/runs.go) · [Run storage](../packages/core/internal/postgres/runs.go) · [Cursor pagination](../packages/core/internal/postgres/history.go)
+History includes every version of a procedure and filters agent requests to runs registered by that token. Results sort by `started_at` and then `run_id`, both descending. The cursor includes both values, so equal timestamps remain pageable. `runs` returns summaries, while `inspect` returns the complete input and output. [CLI execution](../packages/cli/runs.go) · [Run storage](../packages/core/internal/postgres/runs.go) · [Cursor pagination](../packages/core/internal/postgres/history.go)
 
 ### Search and indexing
 
@@ -44,7 +48,8 @@ The hybrid worker looks for active versions that need vectors for the current mo
 
 - `procedures` stores the slug and the active version pointer.
 - `procedure_versions` stores the package, digest, and optional parent version.
-- `runs` pins each input, result, deadline, and status to a concrete `version_id`.
+- `runs` pins each input, result, deadline, and status to a concrete `version_id` and records the issuing agent token ID for agent runs.
+- `agent_tokens` stores the token hash, scopes, expiration and revocation timestamps.
 - `procedure_embeddings` stores derived vectors and job state by model profile and version in hybrid mode.
 
 Core applies the [base migrations](../packages/core/internal/postgres/migrations) before opening the HTTP port. It applies the [hybrid migration](../packages/core/internal/postgres/hybrid) separately after checking that `vector` is available. Add a new migration for a schema change so existing installations receive it at startup.

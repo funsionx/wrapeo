@@ -29,6 +29,9 @@ func run(ctx context.Context, args []string) error {
 	if topic, ok := helpTopic(args); ok {
 		return printHelp(topic)
 	}
+	if len(args) > 0 && args[0] == "auth" {
+		return runAuth(ctx, args[1:])
+	}
 	if !validCommand(args) {
 		return usageError(args)
 	}

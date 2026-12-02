@@ -9,7 +9,7 @@ import (
 	"wrapeo/internal/runlog"
 )
 
-func (s Store) ListRuns(ctx context.Context, slug string, cursor *runlog.Cursor, count int) ([]runlog.Summary, error) {
+func (s Store) ListRuns(ctx context.Context, slug string, cursor *runlog.Cursor, count int, owner *string) ([]runlog.Summary, error) {
 	var procedureID string
 	if err := s.DB.QueryRow(ctx, `SELECT id FROM procedures WHERE slug = $1`, slug).Scan(&procedureID); err != nil {
 		return nil, err
@@ -24,8 +24,9 @@ func (s Store) ListRuns(ctx context.Context, slug string, cursor *runlog.Cursor,
 		FROM procedure_versions v
 		JOIN runs r ON r.version_id = v.id
 		WHERE v.procedure_id = $1 AND ($2::timestamptz IS NULL OR (r.started_at, r.id) < ($2, $3::uuid))
+		    AND ($5::uuid IS NULL OR r.agent_token_id = $5)
 		ORDER BY r.started_at DESC, r.id DESC
-		LIMIT $4`, procedureID, afterTime, afterID, count)
+		LIMIT $4`, procedureID, afterTime, afterID, count, owner)
 	if err != nil {
 		return nil, err
 	}

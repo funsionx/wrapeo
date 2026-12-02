@@ -18,14 +18,18 @@ func TestCLIUnauthorized(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": r.Header.Get("Authorization") + " reflected-secret"})
 	}))
 	defer server.Close()
-	output, stderr, err := callGuidanceCLI(t, bins, server.URL+"/private-path", "find", "hello")
-	if err == nil || len(output) != 0 || !strings.Contains(stderr, "HTTP 401") ||
-		!strings.Contains(stderr, server.URL) || !strings.Contains(stderr, "scripts/wrapeo-local.sh") {
-		t.Fatalf("expected a safe local recovery hint, got stdout %q, stderr %q, error %v", output, stderr, err)
-	}
-	for _, secret := range []string{token, "reflected-secret", "/private-path", "Bearer"} {
-		if strings.Contains(stderr, secret) {
-			t.Fatalf("unauthorized diagnostic contained sensitive text %q", secret)
+	core := server.URL + "/private-path"
+	for _, args := range [][]string{{"find", "hello"}, {"auth", "login", "--url", core}} {
+		output, stderr, err := callGuidanceCLI(t, bins, core, args...)
+		if err == nil || len(output) != 0 || !strings.Contains(stderr, "HTTP 401") ||
+			!strings.Contains(stderr, server.URL) || !strings.Contains(stderr, "unset it and use the hidden prompt in wrapeo auth login") ||
+			strings.Count(stderr, "Hint:") != 1 {
+			t.Fatalf("%v: expected credential recovery advice, got stdout %q, stderr %q, error %v", args[0], output, stderr, err)
+		}
+		for _, secret := range []string{token, "reflected-secret", "/private-path", "Bearer"} {
+			if strings.Contains(stderr, secret) {
+				t.Fatalf("unauthorized diagnostic contained sensitive text %q", secret)
+			}
 		}
 	}
 }

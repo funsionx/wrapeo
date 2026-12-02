@@ -39,12 +39,17 @@ func main() {
 
 func run(ctx context.Context) error {
 	token := os.Getenv("WRAPEO_TOKEN")
-	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+	if token == "" || strings.ContainsAny(token, " \t\r\n") || validAgentToken(token) {
 		return fmt.Errorf("set WRAPEO_TOKEN to a nonempty token without whitespace")
 	}
 	candidateToken := os.Getenv("WRAPEO_CANDIDATE_TOKEN")
-	if candidateToken == token || strings.ContainsAny(candidateToken, " \t\r\n") {
+	if candidateToken == token || strings.ContainsAny(candidateToken, " \t\r\n") || validAgentToken(candidateToken) {
 		return fmt.Errorf("set WRAPEO_CANDIDATE_TOKEN to a separate token without whitespace")
+	}
+	managerToken := os.Getenv("WRAPEO_AGENT_ADMIN_TOKEN")
+	if managerToken != "" && (managerToken == token || managerToken == candidateToken ||
+		strings.ContainsAny(managerToken, " \t\r\n") || validAgentToken(managerToken)) {
+		return fmt.Errorf("set WRAPEO_AGENT_ADMIN_TOKEN to a separate token without whitespace")
 	}
 	addr := os.Getenv("WRAPEO_LISTEN_ADDR")
 	if addr == "" {
@@ -78,7 +83,7 @@ func run(ctx context.Context) error {
 	}
 
 	server := &http.Server{
-		Handler:           newHandler(store, search, token, candidateToken),
+		Handler:           newHandler(store, search, token, candidateToken, managerToken),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
