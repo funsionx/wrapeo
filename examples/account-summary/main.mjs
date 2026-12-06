@@ -1,1 +1,3 @@
-// Core runs the billing connection configured for this version.
+export async function run(input, ctx) {
+  return ctx.request("invoiceCount", { month: input.month });
+}

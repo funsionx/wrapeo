@@ -14,8 +14,8 @@ import (
 
 	"wrapeo/internal/procedure"
 	"wrapeo/internal/telemetry"
-	"wrapeo/packages/core/internal/connections"
 	"wrapeo/packages/core/internal/postgres"
+	"wrapeo/packages/core/internal/secrets"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,15 +23,17 @@ import (
 )
 
 type api struct {
-	store       postgres.Store
-	find        func(context.Context, string, *string) ([]procedure.SearchResult, error)
-	connections connections.Catalog
+	store     postgres.Store
+	find      func(context.Context, string, *string) ([]procedure.SearchResult, error)
+	wake      *runWake
+	secretBox *secrets.Box
+	provider  *secrets.HTTP
+	legacy    bool
 }
 
 const candidatePublicationRoute = "POST /v1/procedures/{slug}/versions/{parent}/candidate"
 
-func newHandler(store postgres.Store, find func(context.Context, string, *string) ([]procedure.SearchResult, error), catalog connections.Catalog, token, candidateToken, managerToken string) http.Handler {
-	api := api{store: store, find: find, connections: catalog}
+func (api api) publicHandler(token, candidateToken, managerToken string) http.Handler {
 	mux := http.NewServeMux()
 	policies := make(map[string]string)
 	route := func(pattern, operation, policy string, handler http.HandlerFunc) {
@@ -43,6 +45,10 @@ func newHandler(store postgres.Store, find func(context.Context, string, *string
 	route(candidatePublicationRoute, "publish_candidate", scopePublish, api.publishCandidateSource)
 	route("GET /v1/procedures/{slug}/versions/{version}", "export", scopeRead, api.export)
 	route("PUT /v1/procedures/{slug}/active", "activate", scopeActivate, api.activate)
+	route("POST /v1/procedures/{slug}/runs", "submit_run", scopeRun, api.submitRun)
+	route("GET /v1/admin/procedures/{slug}/secrets", "read_secret_metadata", policyManage, api.adminSecrets)
+	route("POST /v1/admin/procedures/{slug}/secrets/approve", "approve_secrets", policyManage, api.approveSecrets)
+	route("POST /v1/admin/secret-invitations", "create_secret_invitation", policyManage, api.createSecretInvitation)
 	route("POST /v1/runs", "register_run", scopeRun, api.registerRun)
 	route("GET /v1/runs", "list_runs", scopeRun, api.listRuns)
 	route("PUT /v1/runs/{id}/result", "finish_run", scopeRun, api.finishRun)
@@ -55,7 +61,13 @@ func newHandler(store postgres.Store, find func(context.Context, string, *string
 	route("PUT /v1/auth/procedures/{slug}/access", "set_procedure_protection", policyManage, api.setProtection)
 	route("PUT /v1/auth/procedures/{slug}/access/{version}/{token}", "grant_procedure_access", policyManage, api.changeProcedureGrant)
 	route("DELETE /v1/auth/procedures/{slug}/access/{version}/{token}", "revoke_procedure_access", policyManage, api.changeProcedureGrant)
-	return api.authorize(mux, policies, token, candidateToken, managerToken)
+	public := http.NewServeMux()
+	public.HandleFunc("POST /v1/secret-sessions", api.exchangeInvitation)
+	public.HandleFunc("GET /v1/secret-sessions/procedures/{slug}", api.withSecretSession(api.sessionSecrets))
+	public.HandleFunc("PUT /v1/secret-sessions/procedures/{slug}/secrets/{name}", api.withSecretSession(api.writeSecret))
+	public.HandleFunc("DELETE /v1/secret-sessions/procedures/{slug}/secrets/{name}", api.withSecretSession(api.writeSecret))
+	public.Handle("/", api.authorize(mux, policies, token, candidateToken, managerToken))
+	return public
 }
 
 func (a api) search(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +153,17 @@ func (a api) publishVersion(w http.ResponseWriter, r *http.Request, slug string,
 	if err != nil {
 		respondError(w, http.StatusUnprocessableEntity, err.Error())
 		return
+	}
+	execution, _ := procedure.ParseExecution(p.Manifest)
+	if execution.Runtime == procedure.RuntimeCoreHTTP {
+		respondError(w, http.StatusUnprocessableEntity, "core-http-v1 has retired; publish a Node.js procedure version")
+		return
+	}
+	if !a.legacy {
+		if len(execution.RequiredEnv) > 0 {
+			respondError(w, http.StatusUnprocessableEntity, "required_env has retired; use procedure operations")
+			return
+		}
 	}
 	if manifestSlug != slug {
 		respondError(w, http.StatusUnprocessableEntity, "manifest slug must match the URL")

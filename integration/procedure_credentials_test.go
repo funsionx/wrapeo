@@ -2,144 +2,289 @@ package integration_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"wrapeo/internal/runlog"
 )
 
-func TestProcedureCredentials(t *testing.T) {
+func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 	databaseURL := os.Getenv("WRAPEO_TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("set WRAPEO_TEST_DATABASE_URL to a disposable PostgreSQL database")
 	}
-	const manager = "connection-test-manager"
-	const providerToken = "provider-canary-test-token"
-	const rotatedToken = "provider-canary-rotated-token"
-	const slug = "account-summary"
-	var calls atomic.Int32
-	var responseMode atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		mode := responseMode.Load()
-		expected := providerToken
-		if mode == 3 {
-			expected = rotatedToken
-		}
-		if r.Method != http.MethodGet || r.URL.Path != "/summary" || r.URL.Query().Get("month") != "2026-11" ||
-			r.Header.Get("Authorization") != "Bearer "+expected {
-			t.Error("executor did not send the configured request")
-		}
-		switch mode {
-		case 1:
-			fmt.Fprintf(w, `{"count":%q}`, providerToken)
-			return
-		case 2:
-			w.Header().Set("Location", "/summary?month=2026-11")
-			w.WriteHeader(http.StatusFound)
-			return
-		}
-		fmt.Fprintf(w, `{"count":3,"private":%q}`, providerToken)
-	}))
-	defer upstream.Close()
-
+	const manager = "server-execution-test-manager"
+	const worker = "test-worker-token-long-enough-to-use-in-tests"
+	const canary = "credential-token-canary"
 	bins := build(t)
 	dsn := testSchema(t, databaseURL)
-	core, stop := bins.startCore(t, dsn, "WRAPEO_AGENT_ADMIN_TOKEN="+manager)
-	manifest := `{"slug":"account-summary","description":"Read an approved account summary","format_version":1,
-		"runtime":"core-http-v1","connection":"billing","input_schema":{"type":"object","required":["month"]},
-		"output_schema":{"type":"object","required":["count"]}}`
-	dir := writePackage(t, manifest, "// Core executes this operation. Node.js is unnecessary.")
-	version := decode[receipt](t, bins.cliOutput(t, core, dir, "publish", "."))
-	access := "/v1/auth/procedures/" + slug + "/access"
-	requireResponse(t, http.MethodPut, core+access, manager, []byte(`{"protected":true}`), http.StatusOK)
-	stop()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerAddr := listener.Addr().String()
+	_ = listener.Close()
+	key := filepath.Join(t.TempDir(), "secret-key")
+	if err := os.WriteFile(key, []byte(strings.Repeat("6a", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := pgx.Connect(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	seedPreRunnerSchema(t, db)
 
-	tokenFile := filepath.Join(dir, "token")
-	if err := os.WriteFile(tokenFile, []byte(providerToken+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := filepath.Join(dir, "connections.json")
-	data := fmt.Appendf(nil, `[%s]`, fmt.Sprintf(`{"name":"billing","version_id":%q,"url":%q,"token_file":%q,"query":["month"],"output":["count"]}`,
-		version.VersionID, upstream.URL+"/summary", tokenFile))
-	if err := os.WriteFile(cfg, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	core, _ = bins.startCore(t, dsn, "WRAPEO_AGENT_ADMIN_TOKEN="+manager, "WRAPEO_CONNECTIONS_FILE="+cfg)
-	issued := decode[struct {
+	core, _ := bins.startCore(t, dsn, "WRAPEO_LEGACY_EXECUTION=", "WRAPEO_AGENT_ADMIN_TOKEN="+manager,
+		"WRAPEO_RUNNER_TOKEN="+worker, "WRAPEO_RUNNER_LISTEN_ADDR="+workerAddr, "WRAPEO_SECRET_KEY_FILE="+key)
+	runner := "http://" + workerAddr + "/internal/runner"
+	manifest := `{"format_version":1,"slug":"account-summary","description":"Account example","runtime":"node26-esm",
+  "input_schema":{"type":"object"},"output_schema":{"type":"object"},
+  "operations":[{"name":"summary","url":"https://api.example.com/summary","secret":"$ACCOUNT_TOKEN","fields":["count"]}]}`
+	access := "/v1/auth/procedures/account-summary/access"
+	version := decode[receipt](t, bins.cliOutput(t, core, writePackage(t, manifest, "export const run = (input, ctx) => ctx.request('summary', input);"), "publish", "."))
+	requireResponse(t, http.MethodPost, core+"/v1/admin/procedures/account-summary/secrets/approve", manager,
+		fmt.Appendf(nil, `{"version_id":%q}`, version.VersionID), http.StatusNoContent)
+	type agent struct {
 		Token      string
 		Credential struct{ ID string }
-	}](t, requireResponse(t, http.MethodPost, core+"/v1/auth/agent-tokens", manager,
-		[]byte(`{"name":"Test agent","scopes":["catalog:read","runs:execute"],"ttl_days":1}`), http.StatusCreated))
-	grant := core + access + "/" + version.VersionID + "/" + issued.Credential.ID
-	const runID = "48592e84-8d0b-400a-99a9-378a85aefe27"
-	endpoint := core + "/v1/runs"
-	body := fmt.Appendf(nil, `{"run_id":%q,"version_id":%q,"executor_kind":"core-http","input":{"month":"2026-11"},"timeout_ms":5000}`, runID, version.VersionID)
-	requireResponse(t, http.MethodPost, endpoint, token, body, http.StatusForbidden)
-	requireResponse(t, http.MethodPost, endpoint, issued.Token, body, http.StatusNotFound)
-	if calls.Load() != 0 {
-		t.Fatal("sent a provider request without procedure access")
 	}
-	requireResponse(t, http.MethodPut, grant, manager, nil, http.StatusNoContent)
-	forged := bytes.Replace(body, []byte(`"core-http"`), []byte(`"local"`), 1)
-	requireResponse(t, http.MethodPost, endpoint, issued.Token, forged, http.StatusBadRequest)
-	unapproved := bytes.Replace(body, []byte(`"month"`), []byte(`"target"`), 1)
-	requireResponse(t, http.MethodPost, endpoint, issued.Token, unapproved, http.StatusUnprocessableEntity)
-	first := requireResponse(t, http.MethodPost, endpoint, issued.Token, body, http.StatusCreated)
-	second := requireResponse(t, http.MethodPost, endpoint, issued.Token, body, http.StatusOK)
-	if !bytes.Equal(first, second) || calls.Load() != 1 || bytes.Contains(first, []byte(providerToken)) {
-		t.Fatal("replay changed the result, repeated the request or disclosed a credential")
+	newAgent := func(name string) agent {
+		return decode[agent](t, requireResponse(t, http.MethodPost, core+"/v1/auth/agent-tokens", manager,
+			fmt.Appendf(nil, `{"name":%q,"scopes":["catalog:read","runs:execute"],"ttl_days":1}`, name), http.StatusCreated))
 	}
-	requireResponse(t, http.MethodPut, endpoint+"/"+runID+"/result", issued.Token,
-		[]byte(`{"status":"succeeded","output":{"count":0}}`), http.StatusForbidden)
+	first := newAgent("First")
+	second := newAgent("Second")
+	grant := func(agent agent) string { return core + access + "/" + version.VersionID + "/" + agent.Credential.ID }
+	invitationEndpoint := core + "/v1/admin/secret-invitations"
+	targetedInvite := fmt.Appendf(nil, `{"agent_token_id":%q,"procedure_slug":"account-summary"}`, first.Credential.ID)
+	requireResponse(t, http.MethodPost, invitationEndpoint, manager, targetedInvite, http.StatusForbidden)
+	const sessionPath = "/v1/secret-sessions/procedures/account-summary"
+	type invitationReceipt struct {
+		Invitation string
+		VersionID  string `json:"version_id"`
+	}
+	general := decode[invitationReceipt](t, requireResponse(t, http.MethodPost, invitationEndpoint, manager,
+		fmt.Appendf(nil, `{"agent_token_id":%q}`, second.Credential.ID), http.StatusCreated))
+	generalSession := decode[struct{ Session string }](t, requireResponse(t, http.MethodPost, core+"/v1/secret-sessions", "",
+		fmt.Appendf(nil, `{"invitation":%q}`, general.Invitation), http.StatusCreated))
+	requireResponse(t, http.MethodGet, core+sessionPath, generalSession.Session, nil, http.StatusNotFound)
+	requireResponse(t, http.MethodPut, grant(first), manager, nil, http.StatusNoContent)
+	requireResponse(t, http.MethodPut, grant(second), manager, nil, http.StatusNoContent)
+	requireResponse(t, http.MethodGet, core+sessionPath, generalSession.Session, nil, http.StatusOK)
+	invitation := decode[invitationReceipt](t, requireResponse(t, http.MethodPost, invitationEndpoint, manager,
+		targetedInvite, http.StatusCreated))
+	if invitation.VersionID != version.VersionID {
+		t.Fatalf("expected the checked version in the invitation, got %q", invitation.VersionID)
+	}
+	invite := fmt.Appendf(nil, `{"invitation":%q}`, invitation.Invitation)
+	session := decode[struct{ Session string }](t, requireResponse(t, http.MethodPost, core+"/v1/secret-sessions", "", invite, http.StatusCreated))
+	requireResponse(t, http.MethodPost, core+"/v1/secret-sessions", "", invite, http.StatusUnauthorized)
+	secretPath := core + sessionPath + "/secrets/ACCOUNT_TOKEN?version_id=" + version.VersionID
+	setSecret := fmt.Appendf(nil, `{"value":%q}`, canary)
+	requireResponse(t, http.MethodPut, secretPath, first.Token, setSecret, http.StatusUnauthorized)
+	requireResponse(t, http.MethodPut, secretPath, session.Session, setSecret, http.StatusNoContent)
+	requireResponse(t, http.MethodGet, core+"/v1/runs/827597d8-337a-4a21-8c56-0c16ce2e495f", session.Session, nil, http.StatusUnauthorized)
+	metadata := requireResponse(t, http.MethodGet, core+sessionPath, session.Session, nil, http.StatusOK)
+	if !bytes.Contains(metadata, []byte(`"configured":true`)) || bytes.Contains(metadata, []byte(canary)) {
+		t.Fatal("unsafe or incorrect metadata")
+	}
+	var cipher []byte
+	if err := db.QueryRow(context.Background(), "SELECT ciphertext FROM procedure_secrets").Scan(&cipher); err != nil || bytes.Contains(cipher, []byte(canary)) {
+		t.Fatalf("credential was not stored as ciphertext: %v", err)
+	}
 
-	cmd := stage3CLI(t, bins, core, "run", slug, "--input", `{"month":"2026-11"}`)
-	cmd.Env = append(cmd.Env, "WRAPEO_TOKEN="+issued.Token, "PATH="+t.TempDir())
-	output, err := cmd.CombinedOutput()
-	if err != nil || bytes.Contains(output, []byte(providerToken)) {
-		t.Fatal("the CLI run failed or disclosed a credential")
+	submit := core + "/v1/procedures/account-summary/runs"
+	const id = "827597d8-337a-4a21-8c56-0c16ce2e495f"
+	body := fmt.Appendf(nil, `{"run_id":%q,"input":{},"timeout_ms":15000}`, id)
+	requireResponse(t, http.MethodPost, submit, second.Token, body, http.StatusConflict)
+	queued := decode[runlog.Record](t, requireResponse(t, http.MethodPost, submit, first.Token, body, http.StatusAccepted))
+	if queued.Status != runlog.Queued || queued.VersionID != version.VersionID || !queued.StartedAt.IsZero() {
+		t.Fatalf("queued run: %+v", queued)
 	}
-	run := decode[journalRun](t, output)
-	if run.ExecutorKind != "core-http" || run.Status != "succeeded" || string(run.Output) != `{"count":3}` || calls.Load() != 2 {
-		t.Fatalf("unexpected protected execution status %q (requests %d)", run.Status, calls.Load())
+	requireResponse(t, http.MethodPost, submit, first.Token, body, http.StatusAccepted)
+	requireResponse(t, http.MethodPost, submit, first.Token, bytes.Replace(body, []byte("15000"), []byte("14000"), 1), http.StatusConflict)
+	requireResponse(t, http.MethodPost, core+"/internal/runner/claim", worker, nil, http.StatusUnauthorized)
+	requireResponse(t, http.MethodPost, core+"/v1/runs", first.Token, body, http.StatusGone)
+	type job struct {
+		ID      string `json:"run_id"`
+		Attempt string `json:"attempt_id"`
 	}
-	requireResponse(t, http.MethodDelete, grant, manager, nil, http.StatusNoContent)
-	requireResponse(t, http.MethodGet, endpoint+"/"+run.RunID, issued.Token, nil, http.StatusNotFound)
-	requireResponse(t, http.MethodPost, endpoint, issued.Token, body, http.StatusNotFound)
-	if calls.Load() != 2 {
-		t.Fatal("sent a provider request after revocation")
+	claim := func() job {
+		raw := requireResponse(t, http.MethodPost, runner+"/claim", worker, []byte("{}"), http.StatusOK)
+		if bytes.Contains(raw, []byte(canary)) {
+			t.Fatal("secret in Runner claim")
+		}
+		return decode[job](t, raw)
+	}
+	firstClaim := claim()
+	if firstClaim.ID != id || firstClaim.Attempt == "" {
+		t.Fatalf("wrong job: %+v", firstClaim)
+	}
+	requireResponse(t, http.MethodPost, runner+"/"+id+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, firstClaim.Attempt), http.StatusNoContent)
+	requireResponse(t, http.MethodPost, runner+"/"+id+"/heartbeat", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, firstClaim.Attempt), http.StatusNoContent)
+	requireResponse(t, http.MethodPost, runner+"/"+id+"/request", worker, fmt.Appendf(nil, `{"attempt_id":%q,"operation":"unapproved"}`, firstClaim.Attempt), http.StatusForbidden)
+	finish := fmt.Appendf(nil, `{"attempt_id":%q,"result":{"status":"succeeded","output":{"count":3}}}`, firstClaim.Attempt)
+	requireResponse(t, http.MethodPost, runner+"/"+id+"/finish", worker, finish, http.StatusNoContent)
+	requireResponse(t, http.MethodPost, runner+"/"+id+"/finish", worker, finish, http.StatusNoContent)
+	final := decode[runlog.Record](t, requireResponse(t, http.MethodGet, core+"/v1/runs/"+id, first.Token, nil, http.StatusOK))
+	if final.Status != runlog.Succeeded || string(final.Output) != `{"count":3}` {
+		t.Fatalf("unexpected run outcome: %+v", final)
+	}
+	candidateManifest := strings.Replace(manifest, "/summary\"", "/candidate-summary\"", 1)
+	candidate := decode[receipt](t, bins.cliOutput(t, core, writePackage(t, candidateManifest, "export const run = (input, ctx) => ctx.request('summary', input);"), "publish", ".", "--parent", version.VersionID))
+	candidateInvite := fmt.Appendf(nil, `{"agent_token_id":%q,"procedure_slug":"account-summary","version_id":%q}`,
+		first.Credential.ID, candidate.VersionID)
+	requireResponse(t, http.MethodPost, invitationEndpoint, manager, candidateInvite, http.StatusForbidden)
+	requireResponse(t, http.MethodPost, core+"/v1/admin/procedures/account-summary/secrets/approve", manager,
+		fmt.Appendf(nil, `{"version_id":%q}`, candidate.VersionID), http.StatusNoContent)
+	requireResponse(t, http.MethodPut, core+access+"/"+candidate.VersionID+"/"+first.Credential.ID, manager, nil, http.StatusNoContent)
+	pinned := decode[invitationReceipt](t, requireResponse(t, http.MethodPost, invitationEndpoint, manager, candidateInvite, http.StatusCreated))
+	if pinned.VersionID != candidate.VersionID {
+		t.Fatalf("expected the candidate in the invitation, got %q", pinned.VersionID)
+	}
+	candidatePath := core + sessionPath + "/secrets/ACCOUNT_TOKEN?version_id=" + candidate.VersionID
+	requireResponse(t, http.MethodPut, candidatePath, session.Session, setSecret, http.StatusConflict)
+	candidateMeta := requireResponse(t, http.MethodGet, core+sessionPath+"?version_id="+candidate.VersionID, session.Session, nil, http.StatusOK)
+	if !bytes.Contains(candidateMeta, []byte(`"configured":false`)) {
+		t.Fatal("new destination inherited credentials")
+	}
+	requireResponse(t, http.MethodPut, candidatePath+"&allow_inactive=true", session.Session, setSecret, http.StatusNoContent)
+	candidateMeta = requireResponse(t, http.MethodGet, core+sessionPath+"?version_id="+candidate.VersionID, session.Session, nil, http.StatusOK)
+	if !bytes.Contains(candidateMeta, []byte(`"configured":true`)) {
+		t.Fatal("could not configure inactive candidate")
 	}
 
-	requireResponse(t, http.MethodPut, grant, manager, nil, http.StatusNoContent)
-	for mode := int32(1); mode <= 3; mode++ {
-		responseMode.Store(mode)
-		if mode == 3 {
-			if err := os.WriteFile(tokenFile+".next", []byte(rotatedToken+"\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(tokenFile+".next", tokenFile); err != nil {
-				t.Fatal(err)
-			}
+	const revokedID = "776d1327-8732-49e9-960c-3a4cf4ae4d7d"
+	requireResponse(t, http.MethodPost, submit, first.Token, bytes.Replace(body, []byte(id), []byte(revokedID), 1), http.StatusAccepted)
+	revoked := claim()
+	requireResponse(t, http.MethodDelete, grant(first), manager, nil, http.StatusNoContent)
+	requireResponse(t, http.MethodPost, runner+"/"+revoked.ID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, revoked.Attempt), http.StatusForbidden)
+	requireResponse(t, http.MethodGet, core+"/v1/runs/"+revoked.ID, first.Token, nil, http.StatusNotFound)
+	requireResponse(t, http.MethodPut, secretPath, session.Session, setSecret, http.StatusNotFound)
+
+	publicManifest := `{"format_version":1,"slug":"server-hello","description":"Run without Node on the client","runtime":"node26-esm","input_schema":true,"output_schema":true}`
+	dir := writePackage(t, publicManifest, "export const run = (input) => input + 1;")
+	bins.cliOutput(t, core, dir, "publish", ".")
+	command := stage3CLI(t, bins, core, "run", "server-hello", "--input", "41")
+	command.Env = append(command.Env, "WRAPEO_LEGACY_EXECUTION=", "PATH="+t.TempDir())
+	type cliResult struct {
+		data []byte
+		err  error
+	}
+	finished := make(chan cliResult, 1)
+	go func() {
+		data, err := command.CombinedOutput()
+		finished <- cliResult{data, err}
+	}()
+	cliJob := claim()
+	requireResponse(t, http.MethodPost, runner+"/"+cliJob.ID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, cliJob.Attempt), http.StatusNoContent)
+	requireResponse(t, http.MethodPost, runner+"/"+cliJob.ID+"/finish", worker, fmt.Appendf(nil, `{"attempt_id":%q,"result":{"status":"succeeded","output":42}}`, cliJob.Attempt), http.StatusNoContent)
+	select {
+	case output := <-finished:
+		if output.err != nil {
+			t.Fatalf("thin CLI: %v: %s", output.err, output.data)
 		}
-		newID := fmt.Sprintf("48592e84-8d0b-400a-99a9-378a85aefe%02d", mode+31)
-		request := bytes.Replace(body, []byte(runID), []byte(newID), 1)
-		output := requireResponse(t, http.MethodPost, endpoint, issued.Token, request, http.StatusCreated)
-		record := decode[journalRun](t, output)
-		if bytes.Contains(output, []byte(providerToken)) || bytes.Contains(output, []byte(rotatedToken)) || calls.Load() != 2+mode {
-			t.Fatal("unsafe publication or repeated provider request")
+		result := decode[runlog.Record](t, output.data)
+		if result.ExecutorKind != runlog.Server || result.RunID != cliJob.ID || string(result.Output) != "42" {
+			t.Fatalf("thin CLI result: %+v", result)
 		}
-		if mode == 3 && record.Status != "succeeded" || mode != 3 && record.Status != "failed" {
-			t.Fatalf("unexpected status for provider response mode %d: %s", mode, record.Status)
+	case <-time.After(5 * time.Second):
+		t.Fatal("thin CLI did not receive its result")
+	}
+
+	const claimedOnlyID = "8af899f3-d125-42de-ada8-ebe4ad18d117"
+	const startedID = "2b8a050e-095d-41c9-9732-058667a82fa8"
+	publicSubmit := core + "/v1/procedures/server-hello/runs"
+	requireResponse(t, http.MethodPost, publicSubmit, token, fmt.Appendf(nil, `{"run_id":%q,"input":1}`, startedID), http.StatusAccepted)
+	started := claim()
+	requireResponse(t, http.MethodPost, runner+"/"+started.ID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, started.Attempt), http.StatusNoContent)
+	requireResponse(t, http.MethodPost, publicSubmit, token, fmt.Appendf(nil, `{"run_id":%q,"input":2}`, claimedOnlyID), http.StatusAccepted)
+	claimedOnly := claim()
+	if claimedOnly.ID != claimedOnlyID || started.ID != startedID {
+		t.Fatal("claims did not return distinct submitted jobs")
+	}
+	if _, err := db.Exec(context.Background(), "UPDATE run_jobs SET lease_expires_at = now() - interval '1 second' WHERE run_id IN ($1,$2)", claimedOnlyID, startedID); err != nil {
+		t.Fatal(err)
+	}
+	// The periodic sweep clears the unstarted lease and journals the started attempt as unconfirmed.
+	recoveredContext, stopRecovery := context.WithTimeout(context.Background(), 9*time.Second)
+	defer stopRecovery()
+	for {
+		current := decode[runlog.Record](t, requireResponse(t, http.MethodGet, core+"/v1/runs/"+startedID, token, nil, http.StatusOK))
+		if current.Status == runlog.Unknown && current.FinishedAt != nil {
+			break
+		}
+		select {
+		case <-recoveredContext.Done():
+			t.Fatalf("started attempt was not recovered: %+v", current)
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	requireResponse(t, http.MethodPut, core+access, manager, []byte(`{"protected":false}`), http.StatusOK)
-	requireResponse(t, http.MethodGet, endpoint+"/"+run.RunID, issued.Token, nil, http.StatusNotFound)
-	fresh := bytes.Replace(body, []byte(runID), []byte("88779fba-3977-4906-a787-0af2f17e04a4"), 1)
-	requireResponse(t, http.MethodPost, endpoint, issued.Token, fresh, http.StatusNotFound)
-	if calls.Load() != 5 {
-		t.Fatal("ran the connection with protection turned off")
+	again := claim()
+	if again.ID != claimedOnlyID || again.Attempt == claimedOnly.Attempt {
+		t.Fatalf("eligible claim was not recovered: %+v", again)
+	}
+	requireResponse(t, http.MethodPost, runner+"/"+claimedOnlyID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, claimedOnly.Attempt), http.StatusConflict)
+
+	requireResponse(t, http.MethodGet, core+"/v1/procedures/legacy-account/versions/active", token, nil, http.StatusOK)
+	oldCore := decode[runlog.Record](t, requireResponse(t, http.MethodGet, core+"/v1/runs/27da6160-17e0-425e-ae62-a75758a46789", token, nil, http.StatusOK))
+	oldLocal := decode[runlog.Record](t, requireResponse(t, http.MethodGet, core+"/v1/runs/aab80d16-0ce1-48fe-9d8b-15fd89491ad3", token, nil, http.StatusOK))
+	if oldCore.ExecutorKind != runlog.CoreHTTP || oldLocal.ExecutorKind != runlog.Local ||
+		oldCore.Status != runlog.Succeeded || oldLocal.Status != runlog.Succeeded {
+		t.Fatal("upgrade changed legacy journal entries")
+	}
+	requireResponse(t, http.MethodPost, core+"/v1/procedures/legacy-account/runs", token, body, http.StatusUnprocessableEntity)
+}
+
+func seedPreRunnerSchema(t *testing.T, db *pgx.Conn) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := db.Exec(ctx, "CREATE TABLE schema_migrations (version text PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob("../packages/core/internal/postgres/migrations/00[1-8]_*.sql")
+	if err != nil || len(files) != 8 {
+		t.Fatalf("legacy migration files: %v", err)
+	}
+	for _, file := range files {
+		sql, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, "INSERT INTO schema_migrations(version) VALUES($1)", filepath.Base(file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const oldVersion = "62bbf0d7-56bb-4c57-bdf8-32073480c70a"
+	const oldRun = "27da6160-17e0-425e-ae62-a75758a46789"
+	legacy := json.RawMessage(`{"format_version":1,"slug":"legacy-account","description":"Archived","runtime":"core-http-v1","connection":"billing","input_schema":true,"output_schema":true}`)
+	if _, err := db.Exec(context.Background(), `
+  WITH p AS (INSERT INTO procedures(slug,active_version_id) VALUES('legacy-account',$1) RETURNING id),
+  v AS (INSERT INTO procedure_versions(id,procedure_id,manifest,source,content_digest)
+    SELECT $1,id,$2,'// archived',repeat('0',64) FROM p RETURNING id)
+  INSERT INTO runs(id,version_id,executor_kind,status,input_json,output_json,started_at,deadline_at,finished_at)
+  SELECT $3,id,'core-http','succeeded','{}','{}',now(),now()+interval '1 second',now() FROM v`, oldVersion, legacy, oldRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `
+  INSERT INTO runs(id,version_id,executor_kind,status,input_json,output_json,started_at,deadline_at,finished_at)
+  VALUES ('aab80d16-0ce1-48fe-9d8b-15fd89491ad3',$1,'local','succeeded','{}','{}',now(),now()+interval '1 second',now())
+ `, oldVersion); err != nil {
+		t.Fatal(err)
 	}
 }

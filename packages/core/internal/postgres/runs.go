@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"wrapeo/internal/runlog"
 
@@ -15,10 +16,10 @@ var ErrRunConflict = errors.New("run ID or result conflicts with the recorded ru
 // Read compact JSON, since JSONB can expand a short exponent into hundreds of digits.
 // An expired unfinished run is projected as unknown. Its stored state can still
 // accept a result, unlike a recorded terminal outcome.
-const runStatusSQL = `wrapeo_run_status_v1(status, deadline_at)`
-const runErrorSQL = `wrapeo_run_error_v1(status, deadline_at, error)`
+const runStatusSQL = `CASE WHEN executor_kind = 'server' THEN status ELSE wrapeo_run_status_v1(status, deadline_at) END`
+const runErrorSQL = `CASE WHEN executor_kind = 'server' THEN error ELSE wrapeo_run_error_v1(status, deadline_at, error) END`
 const runColumns = `id, version_id, executor_kind,
-    ` + runStatusSQL + `, input_json, output_json, ` + runErrorSQL + `, started_at, deadline_at, finished_at`
+    ` + runStatusSQL + `, input_json, output_json, ` + runErrorSQL + `, started_at, deadline_at, finished_at, queued_at`
 
 func (s Store) VersionManifest(ctx context.Context, versionID string, owner *string) (json.RawMessage, error) {
 	var manifest json.RawMessage
@@ -34,7 +35,8 @@ func (s Store) RegisterRun(ctx context.Context, request runlog.Registration, own
 		SELECT $1, v.id, $3, 'running', $4, now(), now() + $5::integer * interval '1 millisecond', $6
 		FROM procedure_versions v JOIN procedures p ON p.id = v.procedure_id
 		WHERE v.id = $2 AND wrapeo_can_read_version_v1(p.protected, v.id, $6)
-		  AND ($3 = 'local' OR (p.protected AND $6::uuid IS NOT NULL))
+		  AND NOT v.uses_credentials
+          AND $3 = 'local'
 		ON CONFLICT (id) DO NOTHING
 		RETURNING `+runColumns, request.RunID, request.VersionID, request.ExecutorKind, request.Input, request.TimeoutMS, owner)
 	record, err := scanRun(row)
@@ -82,7 +84,14 @@ func (s Store) FinishRun(ctx context.Context, id string, result runlog.Result, o
 
 func scanRun(row pgx.Row) (runlog.Record, error) {
 	var record runlog.Record
+	var start, deadline *time.Time
 	err := row.Scan(&record.RunID, &record.VersionID, &record.ExecutorKind, &record.Status,
-		&record.Input, &record.Output, &record.Error, &record.StartedAt, &record.DeadlineAt, &record.FinishedAt)
+		&record.Input, &record.Output, &record.Error, &start, &deadline, &record.FinishedAt, &record.QueuedAt)
+	if start != nil {
+		record.StartedAt = *start
+	}
+	if deadline != nil {
+		record.DeadlineAt = *deadline
+	}
 	return record, err
 }

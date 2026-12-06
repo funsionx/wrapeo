@@ -2,6 +2,11 @@ import { Link } from '@tanstack/react-router'
 import { ArrowRight, ArrowUpRight, ChevronDown } from 'lucide-react'
 import type { VersionInspection } from '@/entities/catalog'
 import { RunDuration, Status } from '@/entities/catalog/ui'
+import {
+  ProcedureSecretReview,
+  type ProcedureSecrets,
+  type SecretResult,
+} from '@/features/manage-procedure-secrets'
 import { formatJson } from '@/shared/lib/code'
 import { CodeBlock } from '@/shared/ui/CodeBlock'
 import { Empty } from '@/shared/ui/Empty'
@@ -22,9 +27,12 @@ const summaryStyle =
 export function VersionPage({
   details,
 }: {
-  details: VersionInspection & { canPublish: boolean }
+  details: VersionInspection & {
+    canPublish: boolean
+    secrets?: SecretResult<ProcedureSecrets>
+  }
 }) {
-  const { version, recentRuns, example, canPublish } = details
+  const { version, recentRuns, example, canPublish, secrets } = details
 
   return (
     <>
@@ -59,6 +67,9 @@ export function VersionPage({
         </div>
       </dl>
 
+      {secrets && (
+        <ProcedureSecretReview slug={version.slug} result={secrets} />
+      )}
       <section aria-labelledby="version-runs">
         <header className={sectionHeading}>
           <h2 id="version-runs">Last 3 runs</h2>
@@ -78,7 +89,7 @@ export function VersionPage({
                 className="grid grid-cols-[minmax(0,1fr)_8rem_6rem_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[.86rem] mobile:grid-cols-[minmax(0,1fr)_auto] mobile:py-3"
               >
                 <div className="mobile:order-1">
-                  <Timestamp date={run.started_at} />{' '}
+                  <Timestamp date={run.queued_at ?? run.started_at} />{' '}
                   <span className="text-[.7rem] text-muted">UTC</span>
                 </div>
                 <div className="mobile:order-2 mobile:justify-self-end">

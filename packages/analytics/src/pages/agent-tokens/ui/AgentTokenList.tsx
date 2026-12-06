@@ -6,11 +6,20 @@ import {
   type AgentTokenPage,
   revokeToken,
 } from '@/features/manage-agent-tokens'
+import { SecretSetupInvitation } from '@/features/manage-procedure-secrets'
 import { Empty } from '@/shared/ui/Empty'
 import { button, sectionHeading, textLink } from '@/shared/ui/styles'
 import { Timestamp } from '@/shared/ui/Timestamp'
 
-function TokenRow({ token }: { token: AgentToken }) {
+function TokenRow({
+  token,
+  procedure,
+  version,
+}: {
+  token: AgentToken
+  procedure: string
+  version: string
+}) {
   const [localRevokedAt, setRevokedAt] = useState<string>()
   const revokedAt = token.revoked_at ?? localRevokedAt
   const [confirming, setConfirming] = useState(false)
@@ -74,6 +83,17 @@ function TokenRow({ token }: { token: AgentToken }) {
           </button>
         )}
       </div>
+      {status === 'Active' &&
+        !confirming &&
+        token.scopes.includes('runs:execute') && (
+          <div className="grid justify-items-start [&>div]:w-full">
+            <SecretSetupInvitation
+              tokenId={token.id}
+              slug={procedure}
+              version={version}
+            />
+          </div>
+        )}
       {confirming && (
         <div className="rounded-[6px] border border-line bg-table-head p-3">
           <p className="mb-3 text-[.86rem]">
@@ -117,16 +137,24 @@ function TokenRow({ token }: { token: AgentToken }) {
 export function AgentTokenList({
   data,
   cursor,
+  procedure,
+  version,
 }: {
   data: AgentTokenPage
   cursor: string
+  procedure: string
+  version: string
 }) {
   return (
     <section aria-labelledby="listed-tokens">
       <header className={sectionHeading}>
         <h2 id="listed-tokens">Issued tokens</h2>
         {cursor && (
-          <Link className={textLink} to="/agent-tokens">
+          <Link
+            className={textLink}
+            to="/agent-tokens"
+            search={{ procedure, version }}
+          >
             Newest tokens
           </Link>
         )}
@@ -134,7 +162,12 @@ export function AgentTokenList({
       {data.tokens.length ? (
         <ul className="m-0 list-none divide-y divide-line rounded-[8px] border border-line bg-surface p-0">
           {data.tokens.map((token) => (
-            <TokenRow key={token.id} token={token} />
+            <TokenRow
+              key={token.id}
+              token={token}
+              procedure={procedure}
+              version={version}
+            />
           ))}
         </ul>
       ) : (
@@ -144,7 +177,7 @@ export function AgentTokenList({
         <Link
           className={`${textLink} mt-3`}
           to="/agent-tokens"
-          search={{ cursor: data.next_cursor }}
+          search={{ cursor: data.next_cursor, procedure, version }}
         >
           Older tokens <ArrowRight size={15} aria-hidden />
         </Link>

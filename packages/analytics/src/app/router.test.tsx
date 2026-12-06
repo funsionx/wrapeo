@@ -9,9 +9,11 @@ import type { Procedure, Run, Version } from '@/entities/catalog'
 import { guest, session } from '@/features/admin-session'
 import { loadAgentTokens } from './api/agent-tokens'
 import * as catalog from './api/catalog'
+import { loadSecretSetup } from './api/procedure-secrets'
 import { getRouter } from './router'
 
 vi.mock('./styles/index.css?url', () => ({ default: '/test-analytics.css' }))
+vi.mock('./api/procedure-secrets', () => ({ loadSecretSetup: vi.fn() }))
 vi.mock('./api/agent-tokens', () => ({ loadAgentTokens: vi.fn() }))
 vi.mock('./api/catalog', () => ({
   loadOverview: vi.fn(),
@@ -42,6 +44,7 @@ const procedure: Procedure = {
   slug: 'weather-outlook',
   active_version_id: versionId,
   protected: false,
+  protection_enabled: false,
 }
 const version: Version = {
   id: versionId,
@@ -51,6 +54,7 @@ const version: Version = {
   content_digest: 'sha256:default',
   created_at: timestamp,
   is_active: true,
+  uses_credentials: false,
   manifest: '{"kind":"procedure"}',
   source: 'export const payload = "<script>payload</script>"',
 }
@@ -61,6 +65,7 @@ const run: Run = {
   slug: procedure.slug,
   executor_kind: 'worker',
   status: 'failed',
+  queued_at: null,
   started_at: timestamp,
   deadline_at: new Date(timestamp.getTime() + 3000),
   finished_at: new Date(timestamp.getTime() + 2000),
@@ -126,6 +131,7 @@ test('renders summary counts, selected navigation, and asynchronous run activity
   vi.mocked(catalog.loadOverview).mockResolvedValue({
     procedures: '1',
     versions: '2',
+    queued: '0',
     running: '0',
     runs_24h: '3',
     attention_24h: '1',
@@ -152,12 +158,18 @@ test('renders summary counts, selected navigation, and asynchronous run activity
 test('normalizes catalog searches and preserves filters across pagination', async () => {
   vi.mocked(catalog.loadProcedures).mockResolvedValue({
     rows: [
-      { ...procedure, protected: true, description: 'Summarize weather.' },
+      {
+        ...procedure,
+        protected: true,
+        protection_enabled: true,
+        description: 'Summarize weather.',
+      },
       {
         id: runId,
         slug: 'inactive',
         active_version_id: null,
         protected: false,
+        protection_enabled: false,
         description: null,
       },
     ],
@@ -257,6 +269,7 @@ test('renders version details, highlights real payloads, and scopes history to t
     recentRuns: [run],
     example,
     canPublish: false,
+    secrets: undefined,
   })
   const base = `/versions/${versionId}`
   const html = await render(base)
@@ -289,6 +302,7 @@ test('renders version details, highlights real payloads, and scopes history to t
     recentRuns: [],
     example: null,
     canPublish: true,
+    secrets: undefined,
   })
   const later = await render(base)
   expect(later).toContain(`/versions/${runId}`)
@@ -326,6 +340,7 @@ test('renders authorized token administration with least-privilege defaults and 
   vi.mocked(catalog.loadOverview).mockResolvedValue({
     procedures: '0',
     versions: '0',
+    queued: '0',
     running: '0',
     runs_24h: '0',
     attention_24h: '0',
@@ -391,4 +406,128 @@ test('renders authorized token administration with least-privilege defaults and 
 
   vi.mocked(loadAgentTokens).mockResolvedValue({ error: 'unavailable' })
   expect(await render('/agent-tokens')).toContain('Could not load agent tokens')
+})
+
+test('shows queued server runs without execution timestamps or duration', async () => {
+  const queued: Run = {
+    ...run,
+    executor_kind: 'server',
+    status: 'queued',
+    queued_at: timestamp,
+    started_at: null,
+    deadline_at: null,
+    finished_at: null,
+    error: null,
+  }
+  vi.mocked(catalog.loadRun).mockResolvedValue(queued)
+  const detail = await render(`/runs/${runId}`)
+  expect(detail).toContain('Queued (UTC)')
+  expect(detail).toContain('This run is waiting for a Runner.')
+  expect(detail).toContain('>server</dd>')
+  expect(detail).not.toContain('NaN')
+  vi.mocked(catalog.loadRuns).mockResolvedValue({
+    rows: [queued],
+    hasMore: false,
+  })
+  const listing = await render('/runs?status=queued')
+  expect(listing).toContain('value="queued" selected=""')
+  expect(listing).toContain('dateTime="2026-01-10T08:30:00.000Z"')
+})
+
+test('loads the invited procedure independently of administrator sign-in', async () => {
+  vi.mocked(session).mockRejectedValue(redirect({ to: '/sign-in' }))
+  vi.mocked(loadSecretSetup).mockResolvedValue({ needsInvitation: true })
+  expect(await render('/procedure-secrets')).toContain(
+    'Ask your administrator for a one-time invitation link.',
+  )
+  vi.mocked(loadSecretSetup).mockResolvedValue({
+    data: {
+      version_id: versionId,
+      approved: true,
+      slots: [
+        { name: 'SOME_TOKEN', configured: true },
+        { name: 'OTHER_TOKEN', configured: false },
+      ],
+      operations: [],
+    },
+  })
+  const html = await render('/procedure-secrets?slug=123')
+  expect(loadSecretSetup).toHaveBeenLastCalledWith({
+    data: { slug: '123', version: '' },
+  })
+  expect(html).toContain('Configure procedure secrets')
+  expect(html).toContain('SOME_TOKEN')
+  expect(html).toContain('Configured')
+  expect(html).toContain('Replace secret')
+  expect(html).toContain('Remove secret')
+  expect(html).toContain('OTHER_TOKEN')
+  expect(html).toContain('Missing')
+  expect(html).toContain('type="password"')
+  expect(html).toContain(`name="version_id" value="${versionId}"`)
+  expect(html).not.toContain('name="value" value=')
+})
+
+test('renders exact-version approval metadata next to the procedure without exposing a stored credential', async () => {
+  vi.mocked(catalog.loadVersions).mockResolvedValue({
+    procedure,
+    rows: [version],
+    hasMore: false,
+    access: { data: { protected: true, grants: [] } },
+    secrets: {
+      data: {
+        version_id: versionId,
+        approved: false,
+        slots: [{ name: 'SOME_TOKEN', configured: false }],
+        operations: [
+          {
+            name: 'recentActivity',
+            url: 'https://api.example.test/activity',
+            secret: '$SOME_TOKEN',
+            query: ['limit'],
+            fields: ['count'],
+          },
+        ],
+      },
+    },
+  })
+  const html = await render(`/procedures/${procedureId}`)
+  expect(html).toContain('Procedure secrets')
+  expect(html).toContain('Approval required')
+  expect(html).toContain('Approve this version')
+  expect(html).toContain('https://api.example.test/activity')
+  expect(html).toContain('count')
+  expect(html).toContain(
+    `/agent-tokens?procedure=weather-outlook&amp;version=${versionId}`,
+  )
+  expect(html).not.toContain('type="password"')
+})
+
+test('presents the optional candidate version and preserves it when editing a secret', async () => {
+  vi.mocked(loadSecretSetup).mockResolvedValue({
+    data: {
+      version_id: versionId,
+      approved: true,
+      slots: [{ name: 'SOME_TOKEN', configured: false }],
+      operations: [],
+    },
+  })
+  const html = await render(
+    `/procedure-secrets?slug=weather-outlook&version=${versionId}`,
+  )
+  expect(loadSecretSetup).toHaveBeenLastCalledWith({
+    data: { slug: 'weather-outlook', version: versionId },
+  })
+  expect(html).toContain('Version ID (optional)')
+  expect(html).toContain(`name="version" value="${versionId}"`)
+  expect(html).toContain(`type="hidden" name="version" value="${versionId}"`)
+})
+
+test('explains how to restore access for a setup link created before the grant check', async () => {
+  vi.mocked(loadSecretSetup).mockResolvedValue({ error: 'missing' })
+  const html = await render('/procedure-secrets?slug=github-profile')
+  expect(html).toContain(
+    'Ask your administrator to grant the invitation’s agent token access to the exact version.',
+  )
+  expect(html).toContain('github-profile')
+  expect(html).not.toContain('type="password"')
 })

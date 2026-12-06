@@ -195,6 +195,20 @@ export function ProcedureAccess({
   const [confirmPublic, setConfirmPublic] = useState(false)
   const access = result && 'data' in result ? result.data : null
   const protectedNow = access?.protected ?? procedure.protected
+  const protectionEnabled =
+    access?.protectionEnabled ?? procedure.protection_enabled
+  const grantableVersions = protectionEnabled
+    ? rows
+    : rows.filter((row) => row.uses_credentials)
+  const grantableActive = protectedNow ? procedure.active_version_id : null
+  const showGrants =
+    protectionEnabled ||
+    grantableActive ||
+    grantableVersions.length > 0 ||
+    Boolean(access?.grants.length)
+  const secretProtection =
+    (protectedNow && !protectionEnabled) ||
+    rows.some((row) => row.uses_credentials)
 
   const change: ChangeAccess = async (method, body) => {
     setBusy(true)
@@ -242,14 +256,21 @@ export function ProcedureAccess({
             className={button}
             disabled={busy || confirmPublic}
             onClick={() => {
-              if (protectedNow) setConfirmPublic(true)
+              if (protectionEnabled) setConfirmPublic(true)
               else void change('PUT', { protected: true })
             }}
           >
-            {protectedNow ? 'Make public' : 'Protect procedure'}
+            {protectionEnabled
+              ? 'Turn off procedure-wide protection'
+              : 'Protect all versions'}
           </button>
         )}
       </header>
+      {secretProtection && (
+        <p className="text-[.86rem] text-muted">
+          Versions with secrets always require an individual grant.
+        </p>
+      )}
       {result && !access && (
         <p role="alert" className="text-[.86rem] text-failed">
           Could not load access settings.{' '}
@@ -275,7 +296,8 @@ export function ProcedureAccess({
       {confirmPublic && (
         <div className="grid gap-3 rounded-[6px] border border-line bg-table-head p-3">
           <p className="text-[.86rem]">
-            Making this procedure public clears all of its version grants.
+            Turning off procedure-wide protection clears grants for versions
+            without secrets. Versions with secrets keep their grants.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -294,12 +316,12 @@ export function ProcedureAccess({
                 void change('PUT', { protected: false })
               }}
             >
-              Make public and clear grants
+              Turn off protection and clear grants
             </button>
           </div>
         </div>
       )}
-      {access && protectedNow && (
+      {access && showGrants && (
         <>
           <div className="grid gap-2 border-t border-line pt-4">
             <h3 className="mb-0">Version grants</h3>
@@ -308,8 +330,8 @@ export function ProcedureAccess({
               version leaves existing grants unchanged.
             </p>
             <GrantForm
-              active={procedure.active_version_id}
-              rows={rows}
+              active={grantableActive}
+              rows={grantableVersions}
               loadTokens={loadTokens}
               change={change}
               busy={busy}

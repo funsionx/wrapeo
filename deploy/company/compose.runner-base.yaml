@@ -1,0 +1,30 @@
+services:
+  runner:
+    image: ${WRAPEO_RUNNER_IMAGE:-wrapeo-runner:local}
+    networks:
+      - runner-control
+    environment:
+      WRAPEO_RUNNER_CORE_URL: http://core:8082
+      WRAPEO_RUNNER_TOKEN_FILE: /run/secrets/runner-token
+      WRAPEO_RUNNER_CONCURRENCY: ${WRAPEO_RUNNER_CONCURRENCY:-2}
+    secrets:
+      - runner-token
+    cap_drop: [ALL]
+    cap_add: [SYS_CHROOT]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 2
+    pids_limit: 192
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/wrapeo-runner", "ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

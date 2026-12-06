@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -15,9 +16,9 @@ import (
 
 	"wrapeo/internal/telemetry"
 	"wrapeo/packages/core/internal/catalog"
-	"wrapeo/packages/core/internal/connections"
 	"wrapeo/packages/core/internal/embedding"
 	"wrapeo/packages/core/internal/postgres"
+	"wrapeo/packages/core/internal/secrets"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -60,7 +61,13 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	connectionCatalog, err := connections.Load(os.Getenv("WRAPEO_CONNECTIONS_FILE"))
+	legacy := os.Getenv("WRAPEO_LEGACY_EXECUTION") == "1"
+	runnerToken, err := runnerCredential()
+	if err != nil || (runnerToken != "" && (len(runnerToken) < 32 || runnerToken == token || runnerToken == candidateToken ||
+		runnerToken == managerToken || validAgentToken(runnerToken) || strings.ContainsAny(runnerToken, " \t\r\n"))) {
+		return fmt.Errorf("configure a distinct Runner token of at least 32 characters without whitespace")
+	}
+	secretBox, err := secretCipher()
 	if err != nil {
 		return err
 	}
@@ -87,13 +94,41 @@ func run(ctx context.Context) error {
 		search = hybrid.Search
 	}
 
+	application := api{store: store, find: search, legacy: legacy,
+		secretBox: secretBox, provider: secrets.NewHTTP(strings.Split(os.Getenv("WRAPEO_RUNNER_DENY_HOSTS"), ","))}
+	var workerServer *http.Server
+	var workersDone chan struct{}
+	serveErr := make(chan error, 2)
+	if runnerToken != "" {
+		application.wake = &runWake{}
+		workerAddr := os.Getenv("WRAPEO_RUNNER_LISTEN_ADDR")
+		if workerAddr == "" {
+			workerAddr = "127.0.0.1:8082"
+		}
+		listener, err := net.Listen("tcp", workerAddr)
+		if err != nil {
+			return fmt.Errorf("listen for Runner: %w", err)
+		}
+		workerServer = &http.Server{Handler: application.workerHandler(runnerToken), ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+		defer workerServer.Close()
+		workers, stopWorkers := context.WithCancel(ctx)
+		defer stopWorkers()
+		workersDone = make(chan struct{}, 2)
+		go func() { defer func() { workersDone <- struct{}{} }(); application.wake.listen(workers, store) }()
+		go func() { defer func() { workersDone <- struct{}{} }(); recoverRuns(workers, store) }()
+		defer func() { stopWorkers(); <-workersDone; <-workersDone }()
+		go func() { serveErr <- workerServer.Serve(listener) }()
+		log.Printf("Runner API listening on %s", listener.Addr())
+	}
 	server := &http.Server{
-		Handler:           newHandler(store, search, connectionCatalog, token, candidateToken, managerToken),
+		Handler:           application.publicHandler(token, candidateToken, managerToken),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	defer server.Close()
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -111,7 +146,6 @@ func run(ctx context.Context) error {
 		}()
 	}
 	log.Printf("Core listening on %s", listener.Addr())
-	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	select {
 	case err := <-serveErr:
@@ -123,10 +157,43 @@ func run(ctx context.Context) error {
 			_ = server.Close()
 			return err
 		}
+		if workerServer != nil {
+			_ = workerServer.Close()
+		}
 		err := <-serveErr
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
 		return err
 	}
+}
+
+func runnerCredential() (string, error) {
+	token := os.Getenv("WRAPEO_RUNNER_TOKEN")
+	if path := os.Getenv("WRAPEO_RUNNER_TOKEN_FILE"); path != "" {
+		if token != "" {
+			return "", fmt.Errorf("configure one Runner token source")
+		}
+		raw, err := os.ReadFile(path)
+		return strings.TrimSpace(string(raw)), err
+	}
+	return token, nil
+}
+
+func secretCipher() (*secrets.Box, error) {
+	path := os.Getenv("WRAPEO_SECRET_KEY_FILE")
+	if path == "" {
+		return nil, nil
+	}
+	encoded, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read procedure secret key: %w", err)
+	}
+	key, err := hex.DecodeString(strings.TrimSpace(string(encoded)))
+	clear(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("procedure secret key file must contain 64 hexadecimal characters")
+	}
+	defer clear(key)
+	return secrets.NewBox(key)
 }

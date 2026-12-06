@@ -116,8 +116,8 @@ func (s Store) PublishFirst(ctx context.Context, slug, digest string, p procedur
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-			INSERT INTO procedure_versions (id, procedure_id, manifest, source, content_digest)
-			VALUES ($1, $2, $3, $4, $5)`, version.VersionID, procedureID, p.Manifest, p.Source, digest)
+			INSERT INTO procedure_versions (id, procedure_id, manifest, source, content_digest, uses_credentials)
+			VALUES ($1, $2, $3, $4, $5, ($3::jsonb ? 'operations'))`, version.VersionID, procedureID, p.Manifest, p.Source, digest)
 		version.ContentDigest = digest
 		created = true
 		return err

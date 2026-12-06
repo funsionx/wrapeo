@@ -32,6 +32,7 @@ function Procedure() {
       rows={rows}
       hasMore={hasMore}
       access={'access' in result ? result.access : undefined}
+      secrets={'secrets' in result ? result.secrets : undefined}
       loadTokens={(cursor) => loadAgentTokens({ data: cursor })}
     />
   )

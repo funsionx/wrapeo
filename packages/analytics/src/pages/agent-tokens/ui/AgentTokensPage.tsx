@@ -9,9 +9,13 @@ import { IssueToken } from './IssueToken'
 
 export function AgentTokensPage({
   cursor,
+  procedure,
+  version,
   result,
 }: {
   cursor: string
+  procedure: string
+  version: string
   result: { data: AgentTokenPage } | { error: string }
 }) {
   const router = useRouter()
@@ -27,7 +31,12 @@ export function AgentTokensPage({
       <div className="grid gap-8">
         <IssueToken onIssued={refresh} />
         {'data' in result ? (
-          <AgentTokenList data={result.data} cursor={cursor} />
+          <AgentTokenList
+            data={result.data}
+            cursor={cursor}
+            procedure={procedure}
+            version={version}
+          />
         ) : (
           <section aria-label="Issued tokens">
             <Empty title="Could not load agent tokens" icon={CircleAlert}>

@@ -2,7 +2,11 @@ import { recordId } from '@/entities/catalog'
 
 export type GrantTarget = { versionId: string; tokenId: string }
 export type AccessGrant = GrantTarget & { agentName: string }
-export type ProcedureAccess = { protected: boolean; grants: AccessGrant[] }
+export type ProcedureAccess = {
+  protected: boolean
+  protectionEnabled?: boolean
+  grants: AccessGrant[]
+}
 export type AccessError =
   | 'forbidden'
   | 'invalid'
@@ -50,5 +54,10 @@ export function parseProcedureAccess(value: unknown): ProcedureAccess | null {
       return null
     grants.push({ tokenId, versionId, agentName: row.agent_name })
   }
-  return { ...state, grants }
+  const protectionEnabled = body.protection_enabled
+  return {
+    ...state,
+    ...(typeof protectionEnabled === 'boolean' ? { protectionEnabled } : {}),
+    grants,
+  }
 }

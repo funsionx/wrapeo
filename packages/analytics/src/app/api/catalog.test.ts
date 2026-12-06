@@ -69,6 +69,7 @@ test('forwards normalized list filters and preserves the requested record ID', a
   const counts = {
     procedures: '1',
     versions: '2',
+    queued: '0',
     running: '0',
     runs_24h: '3',
     attention_24h: '1',
@@ -84,6 +85,7 @@ test('forwards normalized list filters and preserves the requested record ID', a
       slug: 'weather',
       active_version_id: null,
       protected: false,
+      protection_enabled: false,
     },
     ...list,
   }
@@ -137,7 +139,13 @@ test('treats malformed IDs and absent rows as not found', async () => {
 
 test('reads exact-version grants from Core only for entitled signed-in administrators', async () => {
   const versions = {
-    procedure: { id, slug: 'weather', active_version_id: id, protected: true },
+    procedure: {
+      id,
+      slug: 'weather',
+      active_version_id: id,
+      protected: true,
+      protection_enabled: false,
+    },
     rows: [],
     hasMore: false,
   }
@@ -156,6 +164,7 @@ test('reads exact-version grants from Core only for entitled signed-in administr
     fetchCore.mockResolvedValueOnce(
       Response.json({
         protected: true,
+        protection_enabled: false,
         grants: [
           {
             agent_token_id: id,
@@ -167,16 +176,34 @@ test('reads exact-version grants from Core only for entitled signed-in administr
         credential: 'private',
       }),
     )
+    fetchCore.mockResolvedValueOnce(
+      Response.json({
+        version_id: id,
+        approved: true,
+        slots: [{ name: 'SOME_TOKEN', configured: false, value: 'hidden' }],
+        operations: [],
+      }),
+    )
     expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual({
       ...versions,
+      secrets: {
+        data: {
+          version_id: id,
+          approved: true,
+          slots: [{ name: 'SOME_TOKEN', configured: false }],
+          operations: [],
+        },
+      },
       access: {
         data: {
           protected: true,
+          protectionEnabled: false,
           grants: [{ versionId: id, tokenId: id, agentName: 'Runner' }],
         },
       },
     })
-    expect(fetchCore).toHaveBeenLastCalledWith(
+    expect(fetchCore).toHaveBeenNthCalledWith(
+      1,
       new URL('http://core:8080/v1/auth/procedures/weather/access'),
       expect.objectContaining({
         method: 'GET',
@@ -187,14 +214,23 @@ test('reads exact-version grants from Core only for entitled signed-in administr
       }),
     )
 
+    expect(fetchCore).toHaveBeenLastCalledWith(
+      new URL(
+        `http://core:8080/v1/admin/procedures/weather/secrets?version_id=${id}`,
+      ),
+      expect.objectContaining({ method: 'GET' }),
+    )
     fetchCore.mockResolvedValueOnce(
       Response.json({
         protected: true,
+        protection_enabled: false,
         grants: [{ version_id: '../invalid' }],
       }),
     )
+    fetchCore.mockResolvedValueOnce(new Response(null, { status: 404 }))
     expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual({
       ...versions,
+      secrets: { error: 'missing' },
       access: { error: 'unavailable' },
     })
   } finally {

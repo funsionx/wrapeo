@@ -36,6 +36,10 @@ for secret in db-password admin-password candidate.env agent-admin.env; do
 done
 
 WRAPEO_ANALYTICS_DB_PASSWORD=$(cat "$state/db-password")
+sh deploy/company/init-runner.sh "$state"
+export WRAPEO_RUNNER_TOKEN_PATH="$PWD/$state/runner-token"
+export WRAPEO_SECRET_KEY_PATH="$PWD/$state/procedure-key"
+export WRAPEO_RUNNER_IMAGE="wrapeo-runner:$project"
 export WRAPEO_ANALYTICS_DB_PASSWORD
 export WRAPEO_ANALYTICS_DATABASE_URL="postgres://wrapeo_analytics:$WRAPEO_ANALYTICS_DB_PASSWORD@postgres:5432/wrapeo?sslmode=disable"
 export WRAPEO_ANALYTICS_IMAGE="wrapeo-analytics:$project"
@@ -58,7 +62,7 @@ mv -f "$temp_file" "$WRAPEO_ANALYTICS_ADMINS_FILE"
 temp_file=''
 
 set -- --env-file "$env_file" --env-file "$state/candidate.env" --env-file "$state/agent-admin.env" -p "$project" -f compose.yaml -f deploy/company/compose.analytics.yaml
-docker compose "$@" up -d --build --wait core
+docker compose "$@" up -d --build --wait runner
 sh deploy/company/provision-analytics.sh "$@"
 docker compose "$@" up -d --wait --no-deps --force-recreate analytics
 printf 'Analytics: %s\nUsername: admin\nPassword file: %s/admin-password\n' "$WRAPEO_ANALYTICS_ORIGIN" "$state"

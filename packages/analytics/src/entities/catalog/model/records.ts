@@ -5,6 +5,7 @@ export type Procedure = {
   slug: string
   active_version_id: string | null
   protected: boolean
+  protection_enabled: boolean
 }
 export type ProcedureCard = Procedure & { description: string | null }
 export type VersionSummary = {
@@ -15,6 +16,7 @@ export type VersionSummary = {
   content_digest: string
   created_at: Date
   is_active: boolean
+  uses_credentials: boolean
 }
 export type Version = VersionSummary & { manifest: string; source: string }
 
@@ -25,8 +27,9 @@ export type RunSummary = {
   slug: string
   executor_kind: string
   status: RunStatus
-  started_at: Date
-  deadline_at: Date
+  queued_at: Date | null
+  started_at: Date | null
+  deadline_at: Date | null
   finished_at: Date | null
 }
 export type Run = RunSummary & {
@@ -38,6 +41,7 @@ export type Run = RunSummary & {
 export type CatalogCounts = {
   procedures: string
   versions: string
+  queued: string
   running: string
   runs_24h: string
   attention_24h: string

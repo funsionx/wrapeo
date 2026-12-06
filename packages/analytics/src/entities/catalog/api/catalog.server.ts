@@ -51,15 +51,16 @@ async function query<Row extends QueryResultRow>(
 
 export async function databaseReady() {
   await query(`
-    SELECT p.id, v.id, r.id FROM analytics_procedures_v1 p
+    SELECT p.id, p.protection_enabled, v.id, v.uses_credentials, r.id, r.queued_at FROM analytics_procedures_v1 p
     CROSS JOIN analytics_versions_v1 v CROSS JOIN analytics_runs_v1 r LIMIT 0
   `)
 }
 
 const runColumns =
-  'r.id, r.version_id, r.procedure_id, r.slug, r.executor_kind, r.status, r.started_at, r.deadline_at, r.finished_at'
+  'r.id, r.version_id, r.procedure_id, r.slug, r.executor_kind, r.status, r.started_at, r.deadline_at, r.finished_at, r.queued_at'
+const submittedAt = 'COALESCE(queued_at, started_at)'
 const versionColumns =
-  'id, procedure_id, slug, parent_version_id, content_digest, created_at, is_active'
+  'id, procedure_id, slug, parent_version_id, content_digest, created_at, is_active, uses_credentials'
 
 function pageOf<Row>(rows: Row[], page: number) {
   return {
@@ -76,11 +77,12 @@ export async function overview() {
   const [counts] = await query<CatalogCounts>(`
     SELECT (SELECT count(*) FROM analytics_procedures_v1)::text AS procedures,
       (SELECT count(*) FROM analytics_versions_v1)::text AS versions,
+      count(*) FILTER (WHERE status = 'queued')::text AS queued,
       count(*) FILTER (WHERE status = 'running' AND deadline_at > now())::text AS running,
       count(*) FILTER (WHERE started_at >= now() - interval '24 hours')::text AS runs_24h,
-      count(*) FILTER (WHERE status IN ('failed', 'unknown') AND started_at >= now() - interval '24 hours')::text AS attention_24h
+      count(*) FILTER (WHERE status IN ('failed', 'unknown') AND COALESCE(started_at, finished_at) >= now() - interval '24 hours')::text AS attention_24h
     FROM analytics_runs_v1
-    WHERE started_at >= now() - interval '24 hours'
+    WHERE status IN ('queued', 'running') OR COALESCE(started_at, finished_at) >= now() - interval '24 hours'
   `)
   return counts
 }
@@ -88,14 +90,14 @@ export async function overview() {
 export function recentRuns() {
   return query<RunSummary>(`
     SELECT ${runColumns} FROM analytics_runs_v1 r
-    ORDER BY started_at DESC, id DESC LIMIT 8
+    ORDER BY ${submittedAt} DESC, id DESC LIMIT 8
   `)
 }
 
 export async function procedures(q: string, page: number) {
   const rows = await query<ProcedureCard>(
     `
-    SELECT p.id, p.slug, p.active_version_id, p.protected,
+    SELECT p.id, p.slug, p.active_version_id, p.protected, p.protection_enabled,
            v.manifest::jsonb ->> 'description' AS description
     FROM analytics_procedures_v1 p
     LEFT JOIN analytics_versions_v1 v ON v.id = p.active_version_id
@@ -109,7 +111,7 @@ export async function procedures(q: string, page: number) {
 
 export async function versions(procedureId: string, page: number) {
   const [procedure] = await query<Procedure>(
-    'SELECT id, slug, active_version_id, protected FROM analytics_procedures_v1 WHERE id = $1',
+    'SELECT id, slug, active_version_id, protected, protection_enabled FROM analytics_procedures_v1 WHERE id = $1',
     [procedureId],
   )
   if (!procedure) return null
@@ -147,10 +149,10 @@ export async function runs({
     WHERE ($1 = '' OR slug ILIKE $2 OR id = $3::uuid
       OR version_id = $3::uuid OR procedure_id = $3::uuid)
       AND ($4 = '' OR status = $4)
-      AND ($5::date IS NULL OR started_at >= ($5::date::timestamp AT TIME ZONE 'UTC'))
-      AND ($6::date IS NULL OR started_at < (($6::date + 1)::timestamp AT TIME ZONE 'UTC'))
+      AND ($5::date IS NULL OR ${submittedAt} >= ($5::date::timestamp AT TIME ZONE 'UTC'))
+      AND ($6::date IS NULL OR ${submittedAt} < (($6::date + 1)::timestamp AT TIME ZONE 'UTC'))
       AND ($7::uuid IS NULL OR version_id = $7::uuid)
-    ORDER BY started_at DESC, id DESC LIMIT $8 OFFSET $9
+    ORDER BY ${submittedAt} DESC, id DESC LIMIT $8 OFFSET $9
   `,
     [
       q,
@@ -186,7 +188,7 @@ export async function inspectVersion(
   const [recentRuns, [example]] = await Promise.all([
     query<RunSummary>(
       `SELECT ${runColumns} FROM analytics_runs_v1 r
-       WHERE r.version_id = $1 ORDER BY started_at DESC, id DESC LIMIT 3`,
+       WHERE r.version_id = $1 ORDER BY ${submittedAt} DESC, id DESC LIMIT 3`,
       [id],
     ),
     query<NonNullable<VersionInspection['example']>>(

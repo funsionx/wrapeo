@@ -20,14 +20,15 @@ type ProcedureGrant struct {
 }
 
 type ProcedureAccess struct {
-	Protected bool             `json:"protected"`
-	Grants    []ProcedureGrant `json:"grants"`
+	ProtectionEnabled bool             `json:"protection_enabled"`
+	Protected         bool             `json:"protected"`
+	Grants            []ProcedureGrant `json:"grants"`
 }
 
 func (s Store) ProcedureAccess(ctx context.Context, slug string) (ProcedureAccess, error) {
 	var access ProcedureAccess
 	err := s.DB.QueryRow(ctx, `
-		SELECT p.protected, COALESCE((
+		SELECT (p.protected OR EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=p.active_version_id AND v.uses_credentials)), COALESCE((
 			SELECT jsonb_agg(jsonb_build_object(
 				'agent_token_id', a.id, 'agent_name', a.name, 'version_id', v.id
 			) ORDER BY a.name, v.created_at DESC, v.id, a.id)
@@ -36,8 +37,8 @@ func (s Store) ProcedureAccess(ctx context.Context, slug string) (ProcedureAcces
 			JOIN agent_tokens a ON a.id = g.agent_token_id
 			WHERE v.procedure_id = p.id AND a.revoked_at IS NULL
 			  AND a.expires_at > statement_timestamp()
-		), '[]'::jsonb)
-		FROM procedures p WHERE p.slug = $1`, slug).Scan(&access.Protected, &access.Grants)
+		), '[]'::jsonb), p.protected
+		FROM procedures p WHERE p.slug = $1`, slug).Scan(&access.Protected, &access.Grants, &access.ProtectionEnabled)
 	return access, err
 }
 
@@ -60,7 +61,7 @@ func (s Store) SetProcedureProtection(ctx context.Context, slug string, protecte
 		}
 		_, err = tx.Exec(ctx, `
 			DELETE FROM procedure_access_grants g USING procedure_versions v
-			WHERE g.version_id = v.id AND v.procedure_id = $1`, id)
+			WHERE g.version_id = v.id AND v.procedure_id = $1 AND NOT v.uses_credentials`, id)
 		return err
 	})
 }
@@ -69,7 +70,7 @@ func (s Store) GrantProcedureAccess(ctx context.Context, slug, version, agent st
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var protected bool
 		err := tx.QueryRow(ctx, `
-			SELECT p.protected
+			SELECT p.protected OR v.uses_credentials
 			FROM procedures p JOIN procedure_versions v ON v.procedure_id = p.id
 			WHERE p.slug = $1 AND v.id = $2 FOR UPDATE OF p`, slug, version).Scan(&protected)
 		if err != nil {

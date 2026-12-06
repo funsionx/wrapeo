@@ -28,6 +28,7 @@ const procedure: Procedure = {
   slug: 'weather',
   active_version_id: active,
   protected: true,
+  protection_enabled: true,
 }
 const rows: VersionSummary[] = [active, previous].map((id) => ({
   id,
@@ -37,6 +38,7 @@ const rows: VersionSummary[] = [active, previous].map((id) => ({
   content_digest: 'digest',
   created_at: new Date('2026-01-01T00:00:00Z'),
   is_active: id === active,
+  uses_credentials: false,
 }))
 const token: AgentToken = {
   id: agent,
@@ -148,7 +150,7 @@ test('browses past unusable tokens and grants access to the selected exact versi
   expect(loadTokens).toHaveBeenLastCalledWith('')
 })
 
-test('revokes an existing grant and requires confirmation before clearing all grants', async () => {
+test('revokes an existing grant and requires confirmation before disabling procedure-wide protection', async () => {
   await render({ data: access })
   await click('Revoke access')
   expect(fetchCore).toHaveBeenLastCalledWith(
@@ -159,12 +161,14 @@ test('revokes an existing grant and requires confirmation before clearing all gr
     }),
   )
   expect(container.textContent).toContain('Access revoked.')
-  await click('Make public')
-  expect(container.textContent).toContain('clears all of its version grants')
+  await click('Turn off procedure-wide protection')
+  expect(container.textContent).toContain(
+    'clears grants for versions without secrets',
+  )
   await click('Cancel')
   expect(fetchCore).toHaveBeenCalledTimes(1)
-  await click('Make public')
-  await click('Make public and clear grants')
+  await click('Turn off procedure-wide protection')
+  await click('Turn off protection and clear grants')
   expect(fetchCore).toHaveBeenLastCalledWith(
     `/procedures/${procedure.id}`,
     expect.objectContaining({
@@ -178,17 +182,17 @@ test('revokes an existing grant and requires confirmation before clearing all gr
 test('makes public procedures protected and renders safe failures for failed changes and list requests', async () => {
   await render(
     { data: { protected: false, grants: [] } },
-    { ...procedure, protected: false },
+    { ...procedure, protected: false, protection_enabled: false },
   )
   fetchCore.mockResolvedValueOnce(
     Response.json({ error: 'conflict' }, { status: 409 }),
   )
-  await click('Protect procedure')
+  await click('Protect all versions')
   expect(container.querySelector('[role=alert]')?.textContent).toContain(
     'conflicts with the current access settings',
   )
   expect(invalidate).not.toHaveBeenCalled()
-  await click('Protect procedure')
+  await click('Protect all versions')
   expect(invalidate).toHaveBeenCalledOnce()
   await render({ error: 'unavailable' })
   await click('Try again')
@@ -213,3 +217,39 @@ function applyExpiredTokenPage() {
     data: { tokens: [{ ...token, expires_at: '2000-01-01T00:00:00Z' }] },
   })
 }
+
+test('keeps credential-backed versions grantable when procedure-wide protection is disabled', async () => {
+  const credentialVersions = [{ ...rows[0], uses_credentials: true }, rows[1]]
+  await render(
+    { data: { protected: true, grants: [] } },
+    { ...procedure, protection_enabled: false },
+    credentialVersions,
+  )
+  expect(container.textContent).toContain(
+    'Versions with secrets always require an individual grant.',
+  )
+  const select = container.querySelector<HTMLSelectElement>(
+    'select[name=version]',
+  )
+  expect([...(select?.options ?? [])].map((option) => option.value)).toEqual([
+    active,
+  ])
+  expect(container.textContent).toContain('Protect all versions')
+  expect(container.textContent).not.toContain('Make public')
+
+  await render(
+    { data: { protected: false, grants: [] } },
+    {
+      ...procedure,
+      protected: false,
+      protection_enabled: false,
+      active_version_id: previous,
+    },
+    credentialVersions,
+  )
+  expect(
+    [...container.querySelectorAll('select[name=version] option')].map(
+      (option) => (option as HTMLOptionElement).value,
+    ),
+  ).toEqual([active])
+})

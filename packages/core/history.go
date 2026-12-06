@@ -51,7 +51,11 @@ func (a api) listRuns(w http.ResponseWriter, r *http.Request) {
 	if len(runs) > limit {
 		page.Runs = runs[:limit]
 		last := page.Runs[limit-1]
-		page.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(slug + "/" + last.StartedAt.UTC().Format(time.RFC3339Nano) + "/" + last.RunID))
+		sortTime := last.StartedAt
+		if last.QueuedAt != nil {
+			sortTime = *last.QueuedAt
+		}
+		page.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(slug + "/" + sortTime.UTC().Format(time.RFC3339Nano) + "/" + last.RunID))
 	}
 	respond(w, http.StatusOK, page)
 }

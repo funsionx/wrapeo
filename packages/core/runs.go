@@ -1,23 +1,24 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
-	"time"
 
 	"wrapeo/internal/procedure"
 	"wrapeo/internal/runlog"
-	"wrapeo/packages/core/internal/connections"
 	"wrapeo/packages/core/internal/postgres"
 
 	"github.com/jackc/pgx/v5"
 )
 
 func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
+	if !a.legacy {
+		respondError(w, http.StatusGone, "client-side execution has retired; upgrade the Wrapeo CLI")
+		return
+	}
 	var request runlog.Registration
 	if !decodeRequest(w, r, &request) {
 		return
@@ -26,9 +27,8 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "run_id and version_id must be UUIDs")
 		return
 	}
-	if (request.ExecutorKind != runlog.Local && request.ExecutorKind != runlog.CoreHTTP) ||
-		request.TimeoutMS < 1 || request.TimeoutMS > runlog.MaxTimeoutMS {
-		respondError(w, http.StatusBadRequest, "expected executor_kind local or core-http and timeout_ms between 1 and 300000")
+	if request.ExecutorKind != runlog.Local || request.TimeoutMS < 1 || request.TimeoutMS > runlog.MaxTimeoutMS {
+		respondError(w, http.StatusBadRequest, "expected executor_kind local and timeout_ms between 1 and 300000")
 		return
 	}
 	var ok bool
@@ -39,10 +39,6 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 	// Check the identity first on a replay, even if the proposed version ID is
 	// unknown or its schema would reject the changed input.
 	owner := agentOwner(r.Context())
-	if request.ExecutorKind == runlog.CoreHTTP && owner == nil {
-		respondError(w, http.StatusForbidden, "Core HTTP execution requires an agent token with a version grant")
-		return
-	}
 	existing, err := a.store.Run(r.Context(), request.RunID, owner)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		if err == nil && !existing.MatchesRegistration(request) {
@@ -65,26 +61,13 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "read procedure runtime", err)
 		return
 	}
-	usesConnection := execution.Runtime == procedure.RuntimeCoreHTTP
-	if usesConnection != (request.ExecutorKind == runlog.CoreHTTP) {
-		respondError(w, http.StatusBadRequest, "executor_kind must match the procedure runtime")
+	ops, err := procedure.ParseOperations(manifest)
+	if err != nil || execution.Runtime != procedure.RuntimeNode || len(ops) > 0 {
+		respondError(w, http.StatusBadRequest, "this version requires the server execution API")
 		return
 	}
 	if !validateRunSchema(w, manifest, "input_schema", request.Input) {
 		return
-	}
-	var invocation connections.Invocation
-	if usesConnection {
-		operation, ok := a.connections.Lookup(request.VersionID, execution.Connection)
-		if !ok {
-			respondError(w, http.StatusConflict, "the Core operator has not configured this version's connection")
-			return
-		}
-		invocation, err = operation.Prepare(request.Input)
-		if err != nil {
-			respondError(w, http.StatusUnprocessableEntity, err.Error())
-			return
-		}
 	}
 	record, created, err := a.store.RegisterRun(r.Context(), request, owner)
 	if err != nil {
@@ -94,41 +77,8 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
-		if usesConnection {
-			record, err = a.executeConnection(r.Context(), record, manifest, invocation, owner)
-			if err != nil {
-				runStoreError(w, "record Core execution", err)
-				return
-			}
-		}
 	}
 	respond(w, status, record)
-}
-
-func (a api) executeConnection(ctx context.Context, record runlog.Record, manifest json.RawMessage, invocation connections.Invocation, owner *string) (runlog.Record, error) {
-	deadline := time.Now().Add(10 * time.Second)
-	if record.DeadlineAt.Before(deadline) {
-		deadline = record.DeadlineAt
-	}
-	request, cancel := context.WithDeadline(ctx, deadline)
-	output, err := invocation.Execute(request)
-	cancel()
-	if err == nil {
-		err = procedure.ValidateRunValue(manifest, "output_schema", output)
-	}
-	result := runlog.Result{Status: runlog.Succeeded, Output: output}
-	if err != nil {
-		result = runlog.Result{Status: runlog.Failed, Error: &runlog.Error{
-			Code: "connection_failed", Message: "the provider call failed or returned an unusable response",
-		}}
-	}
-	// Complete the journal even if the CLI disconnected. This run is owned by Core.
-	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer stop()
-	if _, err := a.store.FinishRun(save, record.RunID, result, nil); err != nil {
-		return runlog.Record{}, err
-	}
-	return a.store.Run(save, record.RunID, owner)
 }
 
 func (a api) finishRun(w http.ResponseWriter, r *http.Request) {

@@ -561,6 +561,45 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/procedures/{slug}/runs:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: submitRun
+      summary: Queue a procedure for server execution
+      description: Core validates the input and pins the requested or active version before accepting a run. Replaying a matching request returns the current record and keeps the originally pinned version. Agent credentials require runs:execute and a grant for protected versions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunSubmission'
+      responses:
+        '202':
+          $ref: '#/components/responses/RunRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '409':
+          description: The request conflicts with an existing run, or the version needs approval or credential setup.
+        '413':
+          $ref: '#/components/responses/RunRequestTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidRunValue'
+        '429':
+          description: The caller's queue quota is full. Retry after the delay in Retry-After.
+        '503':
+          description: The Runner API is unavailable or the global queue is full.
+
   /v1/runs:
     get:
       operationId: listRuns
@@ -608,8 +647,8 @@ paths:
           $ref: '#/components/responses/InternalError'
     post:
       operationId: registerRun
-      summary: Register a run for a concrete procedure version
-      description: The input is validated against the version before creation. For core-http, a granted agent token is required and Core executes the configured protected operation before returning the result. Replaying the same registration returns the current record with HTTP 200 and never starts another execution. Different registration data for the same run ID returns HTTP 409. Agent credentials require runs:execute and a version grant for protected procedures. A run ID owned by someone else returns HTTP 404.
+      summary: Register a legacy local run
+      description: Available during rollback only when the installation enables legacy execution. Use the procedure submission endpoint for server execution.
       requestBody:
         required: true
         content:
@@ -631,6 +670,8 @@ paths:
           $ref: '#/components/responses/RunNotFound'
         '409':
           $ref: '#/components/responses/RunConflict'
+        '410':
+          description: Legacy local registration is disabled. Upgrade the CLI.
         '413':
           $ref: '#/components/responses/RunRequestTooLarge'
         '422':
@@ -644,7 +685,7 @@ paths:
     get:
       operationId: inspectRun
       summary: Read the journal record of a run
-      description: An unfinished run past its deadline is reported as unknown with error code deadline_exceeded and no finished_at. A late result can complete it. Agent credentials require runs:execute and can only read runs they own, with a matching version grant for protected procedures.
+      description: A server run starts queued. Execution timestamps are present once it starts. An expired unfinished run is reported as unknown. Only Runner may complete a server run. Agent credentials require runs:execute and can only read runs they own, with a matching version grant for protected procedures.
       responses:
         '200':
           $ref: '#/components/responses/RunRecord'
@@ -761,6 +802,24 @@ components:
           format: date-time
     RunValue:
       description: A JSON value of at most 1 MiB, including on canonicalization. Strings cannot contain NUL, numbers must retain their value, and object keys must be unique.
+    RunSubmission:
+      type: object
+      additionalProperties: false
+      required: [run_id, input]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        input:
+          $ref: '#/components/schemas/RunValue'
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 300000
+          default: 30000
     RunRegistration:
       type: object
       additionalProperties: false
@@ -773,7 +832,7 @@ components:
           type: string
           format: uuid
         executor_kind:
-          enum: [local, core-http]
+          const: local
         input:
           $ref: '#/components/schemas/RunValue'
         timeout_ms:
@@ -813,7 +872,7 @@ components:
               $ref: '#/components/schemas/RunError'
     RunSummary:
       type: object
-      required: [run_id, version_id, executor_kind, status, started_at, deadline_at]
+      required: [run_id, version_id, executor_kind, status]
       properties:
         run_id:
           type: string
@@ -822,11 +881,14 @@ components:
           type: string
           format: uuid
         executor_kind:
-          enum: [local, core-http]
+          enum: [server, local, core-http]
         status:
-          enum: [running, succeeded, failed, unknown]
+          enum: [queued, running, succeeded, failed, unknown]
         error:
           $ref: '#/components/schemas/RunError'
+        queued_at:
+          type: string
+          format: date-time
         started_at:
           type: string
           format: date-time
@@ -910,6 +972,32 @@ components:
           $ref: '#/components/schemas/ProcedureSchema'
         output_schema:
           $ref: '#/components/schemas/ProcedureSchema'
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, url, secret, fields]
+            properties:
+              name:
+                type: string
+              url:
+                type: string
+                format: uri
+              secret:
+                type: string
+                pattern: '^\$[A-Z_][A-Z0-9_]{0,63}$'
+              query:
+                type: array
+                items:
+                  type: string
+              fields:
+                type: array
+                minItems: 1
+                items:
+                  type: string
         required_env:
           type: array
           uniqueItems: true
@@ -919,7 +1007,7 @@ components:
             pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
             not:
               anyOf:
-                - enum: [WRAPEO_TOKEN, WRAPEO_DATABASE_URL, WRAPEO_POSTGRES_PASSWORD, WRAPEO_CANDIDATE_TOKEN, WRAPEO_AGENT_ADMIN_TOKEN, WRAPEO_EMBEDDING_API_KEY, WRAPEO_CONNECTIONS_FILE, PGPASSWORD, POSTGRES_PASSWORD]
+                - enum: [WRAPEO_TOKEN, WRAPEO_DATABASE_URL, WRAPEO_POSTGRES_PASSWORD, WRAPEO_CANDIDATE_TOKEN, WRAPEO_AGENT_ADMIN_TOKEN, WRAPEO_EMBEDDING_API_KEY, WRAPEO_CONNECTIONS_FILE, WRAPEO_RUNNER_TOKEN, WRAPEO_RUNNER_TOKEN_FILE, WRAPEO_SECRET_KEY_FILE, PGPASSWORD, POSTGRES_PASSWORD]
                 - pattern: '^[Oo][Tt][Ee][Ll]_[Ee][Xx][Pp][Oo][Rr][Tt][Ee][Rr]_[Oo][Tt][Ll][Pp]_'
     ProcedureSchema:
       description: A self-contained JSON Schema. Draft 2020-12 is the default when $schema is absent.

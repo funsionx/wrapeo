@@ -2,6 +2,7 @@
 set -eu
 
 dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+sh "$dir/init-runner.sh" "$dir/.secrets"
 if [ -e "$dir/.env" ]; then
     printf '%s\n' 'Using the existing .env.'
     exit 0

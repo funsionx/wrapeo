@@ -1,6 +1,10 @@
 name: Wrapeo CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -76,18 +80,26 @@ jobs:
       - name: Build and unpack the company and CLI packages
         run: |
           image="wrapeo-core:$WRAPEO_REVISION"
+          runner="wrapeo-runner:$WRAPEO_REVISION"
           analytics="wrapeo-analytics:$WRAPEO_REVISION"
           docker build -f packages/core/Dockerfile --build-arg WRAPEO_REVISION="$WRAPEO_REVISION" -t "$image" .
+          docker build -f packages/runner/Dockerfile -t "$runner" .
           ./scripts/build-cli.sh dist "$WRAPEO_REVISION"
-          bash scripts/build-company.sh dist "$WRAPEO_REVISION" "$image" "$analytics"
+          bash scripts/build-company.sh dist "$WRAPEO_REVISION" "$image" "$analytics" "$runner"
           mkdir -p bin
           tar -xzf "dist/wrapeo-$WRAPEO_REVISION-linux-amd64.tar.gz" -C bin
           tar -xzf "dist/wrapeo-company-$WRAPEO_REVISION.tar.gz" -C dist
+          printf 'WRAPEO_RUNNER_IMAGE=%s\n' "$runner" >> "$GITHUB_ENV"
           printf 'WRAPEO_CORE_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
           printf 'WRAPEO_ANALYTICS_IMAGE=%s\n' "$analytics" >> "$GITHUB_ENV"
           printf 'COMPANY_COMPOSE=dist/wrapeo-company-%s/compose.yaml\n' "$WRAPEO_REVISION" >> "$GITHUB_ENV"
+      - name: Verify bundled gVisor isolation in the Runner image
+        run: bash scripts/ci-runsc.sh
       - name: Start a fresh Compose installation
-        run: docker compose -f "$COMPANY_COMPOSE" up --wait --wait-timeout 60
+        run: |
+          company=$(dirname "$COMPANY_COMPOSE")
+          sh "$company/init-runner.sh" "$company/.secrets"
+          docker compose -f "$COMPANY_COMPOSE" up --wait --wait-timeout 90
       - name: Validate OpenAPI and exercise the release CLI
         run: |
           python -m pip install openapi-spec-validator==0.9.0
@@ -112,6 +124,7 @@ jobs:
         shell: bash
         run: |
           docker image save "$WRAPEO_CORE_IMAGE" | gzip > "dist/wrapeo-core-$WRAPEO_REVISION-linux-amd64.tar.gz"
+          docker image save "$WRAPEO_RUNNER_IMAGE" | gzip > "dist/wrapeo-runner-$WRAPEO_REVISION-linux-amd64.tar.gz"
           docker image save "$WRAPEO_ANALYTICS_IMAGE" | gzip > "dist/wrapeo-analytics-$WRAPEO_REVISION-linux-amd64.tar.gz"
           (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v7
@@ -124,7 +137,7 @@ jobs:
           if-no-files-found: error
       - name: Show company stack logs on failure
         if: ${{ failure() && env.COMPANY_COMPOSE != '' }}
-        run: docker compose -f "$COMPANY_COMPOSE" -f "$(dirname "$COMPANY_COMPOSE")/compose.analytics.yaml" logs core analytics
+        run: docker compose -f "$COMPANY_COMPOSE" -f "$(dirname "$COMPANY_COMPOSE")/compose.analytics.yaml" logs core runner analytics
       - name: Remove the test stack
         if: ${{ always() && env.COMPANY_COMPOSE != '' }}
         run: docker compose -f "$COMPANY_COMPOSE" down --volumes --remove-orphans

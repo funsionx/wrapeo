@@ -127,7 +127,7 @@ export function RunsPage({
                   ? 'Change the search term, status, or date range.'
                   : search.page === 1 &&
                     !search.version &&
-                    'Executions appear here after a procedure starts.'}
+                    'Executions appear here when submitted.'}
               </Empty>
             )
           }

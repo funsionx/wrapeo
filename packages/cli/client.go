@@ -126,7 +126,7 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 	if len(data) > procedure.MaxBodyBytes {
 		return fmt.Errorf("Core response exceeds 8 MiB")
 	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted {
 		var failure struct{ Error string }
 		message := fmt.Sprintf("Core returned HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {

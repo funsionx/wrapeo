@@ -1,17 +1,25 @@
 # Install Wrapeo Core
 
-Download `wrapeo-company-VERSION.tar.gz` and `SHA256SUMS` for your version. The company package contains the Compose files and image references for Core and Analytics. Run the commands from the extracted directory on a machine with Docker Compose. [Wrapeo releases](https://github.com/funsionx/wrapeo/releases)
+Download `wrapeo-company-VERSION.tar.gz` and `SHA256SUMS` for your version. The company package contains the Compose files and image references for Core, Runner, and Analytics. Run the commands from the extracted directory on a machine with Docker Compose. [Wrapeo releases](https://github.com/funsionx/wrapeo/releases)
 
-Verify the archive against `SHA256SUMS`. If the images are private, authenticate with `docker login ghcr.io` using a classic personal access token with `read:packages` and access to the packages. GitHub makes new GHCR packages private on their first publication. For a public release, the maintainer makes both the Core and Analytics packages public in their package settings. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+Verify the archive against `SHA256SUMS`. If the images are private, authenticate with `docker login ghcr.io` using a classic personal access token with `read:packages` and access to the packages. GitHub makes new GHCR packages private on their first publication. For a public release, the maintainer makes the Core, Runner, and Analytics packages public in their package settings. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 
-Run the initializer with `openssl` available. It keeps existing `.env` files and writes new credentials directly to a private file. For a source checkout, set `WRAPEO_CORE_IMAGE` as described below before starting Compose.
+Run the initializer with `openssl` available. It keeps existing `.env` files and initializes any missing Runner credentials inside `.secrets`. For a source checkout, set `WRAPEO_CORE_IMAGE` as described below before starting Compose.
 
 ```sh
 sh init-env.sh
-docker compose up -d --wait
+docker compose -f compose.yaml up -d --wait
 ```
 
 Core listens on `127.0.0.1:8080` on the host. Use a reverse proxy for HTTPS. The generated `WRAPEO_TOKEN` provides installation-wide API access for operators. For routine agent access, [enable agent tokens](#enable-agent-tokens) and give each sandbox a separate credential. PostgreSQL listens within the Compose network and stores data on a persistent volume.
+
+## Runner and procedure isolation
+
+Runner starts with the base Compose stack on Linux Docker or Docker Desktop in Linux container mode. Its image packages Node.js and the gVisor runtime. Each run uses a separate rootless gVisor sandbox with a read-only runtime and procedure, a bounded temporary workspace, and brokered networking through Core. Docker applies CPU, memory, process, and temporary filesystem limits to the Runner service. Scale Runner replicas for additional capacity.
+
+`init-env.sh` initializes the worker token and the procedure encryption key under `.secrets`. Back up the key separately from PostgreSQL and preserve it across upgrades. The worker token goes to Core and Runner. The encryption key goes to Core. Set `WRAPEO_RUNNER_DENY_HOSTS` to your public Core and Analytics hostnames and any other endpoints that procedures must never call.
+
+Runner uses Docker's default seccomp profile with additional calls for gVisor's rootless namespaces and mounts. The modified profile and its Apache 2.0 license ship with Compose. [Docker profile source](https://github.com/moby/profiles/blob/main/seccomp/default.json) · [gVisor on Docker Desktop](https://gvisor.dev/blog/2024/09/23/safe-ride-into-the-dangerzone/)
 
 ## Build the company images locally
 
@@ -19,6 +27,7 @@ From the repository root, build the images and then switch to the deployment dir
 
 ```sh
 docker build -f packages/core/Dockerfile -t wrapeo-core:local .
+docker build -f packages/runner/Dockerfile -t wrapeo-runner:local .
 docker build -t wrapeo-analytics:local packages/analytics
 cd deploy/company
 ```
@@ -71,32 +80,9 @@ docker compose -f compose.yaml -f compose.analytics.yaml up -d --wait
 
 Core and the Analytics server share this credential for token and procedure access management. Signing into Analytics uses the administrator's own username and password. From **Agent tokens**, issue separate credentials for individual sandboxes, assign only the permissions they need, and share the displayed values through sandbox secrets. From a procedure's detail page, enable protection and grant an agent access to the version it should use. PostgreSQL stores a hash and metadata for each token. Revoke a lost token in Analytics and issue a replacement. [CLI authentication and permissions](https://github.com/funsionx/wrapeo/blob/main/docs/operations.md#authenticate-the-cli)
 
-### Configure a procedure connection
+### Set up procedure credentials
 
-Run Core on a host the agent cannot administer. Give Core read access to a private directory outside the repository. Set `WRAPEO_CONNECTIONS_DIR` to this host directory in `.env`. With the supplied image, account `65532:65532` needs access to the mounted files. Use the same Compose files and project name for subsequent restarts.
-
-Create a one-line bearer token file such as `billing.token` in that directory using your server secret manager or administrator. Keep the token out of the manifest, the CLI input and the agent's environment. Create `connections.json` in the same directory with one entry per approved version. Replace the sample UUID and URL. In this example the provider endpoint accepts `month` and returns a top-level integer field named `count`.
-
-```json
-[
-  {
-    "name": "billing",
-    "version_id": "00000000-0000-0000-0000-000000000001",
-    "url": "https://billing.example.com/api/invoice-count",
-    "token_file": "/run/wrapeo-connections/billing.token",
-    "query": ["month"],
-    "output": ["count"]
-  }
-]
-```
-
-Restart Core with the connection overlay. Include `-f compose.analytics.yaml` if you use Analytics. From a source checkout and the repository root, use `-f deploy/company/compose.connections.yaml` for the overlay.
-
-```sh
-docker compose -f compose.yaml -f compose.connections.yaml up -d --wait core
-```
-
-Core loads the connection mapping at startup and reads each token file on demand. Replace the token file atomically to rotate a credential for the same account. To change the account or destination, configure a new procedure version and grant it explicitly. Use an HTTPS endpoint under operator control and choose output fields the agent may see. The pilot allows plain HTTP on literal loopback for local testing. Core keeps provider bodies, redirects and errors out of the agent response except for the configured fields. The provider endpoint receives the bearer token for authentication.
+In Analytics, review the operation declared by a credential-bearing procedure version, approve it, and grant the agent token access to the version. On the agent token's row, create a credential setup link and give it to the person who owns the provider token. They can open that link and add or rotate the value for any approved procedure the agent token can run. [Worked example](https://github.com/funsionx/wrapeo/tree/main/examples/account-summary)
 
 ## Use a company-managed PostgreSQL database
 
@@ -128,3 +114,10 @@ An existing standard PostgreSQL installation requires a backup and a restore int
 Back up PostgreSQL and save the current `.env`. Use the new release's bundle, copy the current settings into its `.env`, and set `WRAPEO_CORE_IMAGE` to the new release's image reference. Start it with the same Compose files and project name. The default project name is `wrapeo`. Core applies migrations at startup. Check a known procedure and its run history after the upgrade. For recovery after a schema change, restore the pre-upgrade backup before using the older release.
 
 When upgrading to the first Analytics-compatible release on a large database, a DBA can build the run-history index before restarting Core. In the Wrapeo schema, run `CREATE INDEX CONCURRENTLY runs_started_at ON runs (started_at DESC, id DESC);` and confirm the index is valid. If the build leaves an invalid index, use `DROP INDEX CONCURRENTLY runs_started_at;` and retry. If Analytics is enabled, update `WRAPEO_ANALYTICS_IMAGE` to the matching release as well.
+
+
+### Upgrade from client execution
+
+Keep the existing Compose project, environment file, and database volume. Update the Core and Runner image references and initialize any missing Runner credentials with `sh init-env.sh`. Update the CLI after Core and Runner pass readiness checks. Drain active client-side jobs before upgrading. Existing package exports, grants, and journal entries remain available. A compatible CLI and Core can temporarily enable `WRAPEO_LEGACY_EXECUTION=1` for ordinary local Node versions during a coordinated rollback. A version with credential operations requires server execution.
+
+Replace old `required_env` manifests or `core-http-v1` connection versions with new Node candidates using approved operations. Approve and grant the new version, enter the new credential in Analytics, and verify a run before revoking the old provider credential and removing its mounted files.

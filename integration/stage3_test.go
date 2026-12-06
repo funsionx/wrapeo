@@ -348,7 +348,7 @@ func stage3CLI(t *testing.T, bins binaries, baseURL string, args ...string) *exe
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, bins.cli, args...)
 	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
+	cmd.Env = append(os.Environ(), "WRAPEO_LEGACY_EXECUTION=1", "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
 	return cmd
 }
 

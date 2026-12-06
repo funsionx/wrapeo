@@ -58,7 +58,7 @@ func (s Store) NeedsQueryEmbedding(ctx context.Context, query, profileID string,
 		)
 		   AND EXISTS (
 			SELECT 1 FROM procedure_embeddings e JOIN procedures p ON p.active_version_id = e.version_id
-			WHERE e.profile_id = $2 AND e.dimensions = $3 AND e.embedding IS NOT NULL AND NOT p.protected
+			WHERE e.profile_id = $2 AND e.dimensions = $3 AND e.embedding IS NOT NULL AND NOT p.protected AND NOT EXISTS (SELECT 1 FROM procedure_versions credential_version WHERE credential_version.id=p.active_version_id AND credential_version.uses_credentials)
 		   )`, query, profileID, dimensions, agent).Scan(&needed)
 	return needed, err
 }
@@ -80,7 +80,7 @@ func (s Store) SearchHybrid(ctx context.Context, query, profileID string, vector
 				FROM procedure_embeddings e
 				JOIN procedures p ON p.active_version_id = e.version_id
 				JOIN procedure_versions v ON v.id = e.version_id AND v.procedure_id = p.id
-				WHERE e.profile_id = $1 AND e.dimensions = $2 AND e.embedding IS NOT NULL AND NOT p.protected
+				WHERE e.profile_id = $1 AND e.dimensions = $2 AND e.embedding IS NOT NULL AND NOT p.protected AND NOT EXISTS (SELECT 1 FROM procedure_versions credential_version WHERE credential_version.id=p.active_version_id AND credential_version.uses_credentials)
 			)
 			SELECT slug, description, id
 			FROM candidates

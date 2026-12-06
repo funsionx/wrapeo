@@ -38,19 +38,21 @@ type Package struct {
 }
 
 type Execution struct {
-	Runtime    string `json:"runtime"`
-	Connection string `json:"connection"`
+	Runtime     string   `json:"runtime"`
+	Connection  string   `json:"connection"`
+	RequiredEnv []string `json:"required_env"`
 }
 
 func ParseExecution(manifest json.RawMessage) (Execution, error) {
 	var settings struct {
-		Runtime    string          `json:"runtime"`
-		Connection json.RawMessage `json:"connection"`
+		Runtime     string          `json:"runtime"`
+		Connection  json.RawMessage `json:"connection"`
+		RequiredEnv []string        `json:"required_env"`
 	}
 	if err := jsonv2.Unmarshal(manifest, &settings); err != nil {
 		return Execution{}, err
 	}
-	execution := Execution{Runtime: settings.Runtime}
+	execution := Execution{Runtime: settings.Runtime, RequiredEnv: settings.RequiredEnv}
 	if settings.Runtime == RuntimeCoreHTTP {
 		if err := json.Unmarshal(settings.Connection, &execution.Connection); err != nil {
 			return Execution{}, err
@@ -152,6 +154,15 @@ func (p Package) validate(publishing bool) (slug, digest string, err error) {
 			return "", "", err
 		}
 	}
+	if publishing {
+		operations, err := ParseOperations(p.Manifest)
+		if err != nil {
+			return "", "", err
+		}
+		if len(operations) != 0 && (fields["runtime"] != RuntimeNode || fields["required_env"] != nil) {
+			return "", "", fmt.Errorf("operations require node26-esm without required_env")
+		}
+	}
 	for _, name := range []string{"input_schema", "output_schema"} {
 		if err := validateSchema(fields[name]); err != nil {
 			return "", "", fmt.Errorf("%s: %w", name, err)
@@ -246,7 +257,7 @@ func reservedRunEnv(name string, strict bool) bool {
 	switch name {
 	case "WRAPEO_TOKEN", "WRAPEO_DATABASE_URL", "WRAPEO_POSTGRES_PASSWORD":
 		return true
-	case "WRAPEO_CANDIDATE_TOKEN", "WRAPEO_AGENT_ADMIN_TOKEN", "WRAPEO_EMBEDDING_API_KEY", "WRAPEO_CONNECTIONS_FILE", "PGPASSWORD", "POSTGRES_PASSWORD":
+	case "WRAPEO_CANDIDATE_TOKEN", "WRAPEO_AGENT_ADMIN_TOKEN", "WRAPEO_EMBEDDING_API_KEY", "WRAPEO_CONNECTIONS_FILE", "WRAPEO_RUNNER_TOKEN", "WRAPEO_RUNNER_TOKEN_FILE", "WRAPEO_SECRET_KEY_FILE", "PGPASSWORD", "POSTGRES_PASSWORD":
 		// Legacy exports remain readable. The current publish and run paths
 		// both reject the full list.
 		return strict

@@ -21,7 +21,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func executeRun(ctx context.Context, client client, slug, inputArg, version string) (record runlog.Record, err error) {
+func executeLegacyRun(ctx context.Context, client client, slug, inputArg, version string) (record runlog.Record, err error) {
 	ctx, finishRun := telemetry.Start(ctx, "wrapeo.run", trace.SpanKindInternal)
 	defer func() { finishRun(err == nil && record.Status == runlog.Succeeded) }()
 	timeout, err := runTimeout()
@@ -46,12 +46,11 @@ func executeRun(ctx context.Context, client client, slug, inputArg, version stri
 	if err != nil {
 		return record, err
 	}
-	executor := runlog.Local
-	if executionSettings.Runtime == procedure.RuntimeCoreHTTP {
-		executor = runlog.CoreHTTP
+	if executionSettings.Runtime != procedure.RuntimeNode {
+		return record, errors.New("this runtime has retired")
 	}
 	request := runlog.Registration{
-		RunID: newRunID(), VersionID: exported.VersionID, ExecutorKind: executor,
+		RunID: newRunID(), VersionID: exported.VersionID, ExecutorKind: runlog.Local,
 		Input: input, TimeoutMS: timeout.Milliseconds(),
 	}
 	// Start the local budget before sending registration. This is conservative
@@ -70,9 +69,6 @@ func executeRun(ctx context.Context, client client, slug, inputArg, version stri
 	finishRegistration(err == nil)
 	if err != nil {
 		return record, runRequestFailure("register", request.RunID, err)
-	}
-	if executor == runlog.CoreHTTP {
-		return awaitCoreRun(ctx, client, request, record, deadline)
 	}
 	if record.FinishedAt != nil {
 		return record, nil
@@ -103,32 +99,6 @@ func executeRun(ctx context.Context, client client, slug, inputArg, version stri
 		return record, runRequestFailure("deliver result for", request.RunID, err)
 	}
 	return finished, nil
-}
-
-func awaitCoreRun(ctx context.Context, client client, request runlog.Registration, record runlog.Record, deadline time.Time) (runlog.Record, error) {
-	wait, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
-	ticker := time.NewTicker(150 * time.Millisecond)
-	defer ticker.Stop()
-	for record.Status == runlog.Running {
-		select {
-		case <-wait.Done():
-			return record, runRequestFailure("confirm result for", request.RunID, &retryableRequestError{wait.Err()})
-		case <-ticker.C:
-			updated, err := inspectRun(wait, client, request.RunID)
-			if err != nil {
-				if wait.Err() != nil {
-					err = &retryableRequestError{wait.Err()}
-				}
-				return record, runRequestFailure("confirm result for", request.RunID, err)
-			}
-			if !updated.MatchesRegistration(request) {
-				return record, runRequestFailure("confirm result for", request.RunID, &retryableRequestError{errors.New("invalid Core acknowledgement")})
-			}
-			record = updated
-		}
-	}
-	return record, nil
 }
 
 func readRunInput(value string) ([]byte, error) {
@@ -192,7 +162,7 @@ func inspectRun(ctx context.Context, client client, id string) (runlog.Record, e
 		return record, err
 	}
 	if !strings.EqualFold(record.RunID, id) || !procedure.ValidVersionID(record.VersionID) || len(record.Input) == 0 ||
-		(record.Status != runlog.Running && record.Result.Validate() != nil) {
+		(record.Status != runlog.Running && record.Status != runlog.Queued && record.Result.Validate() != nil) {
 		return record, fmt.Errorf("invalid Core inspection response for run %s", id)
 	}
 	return record, nil

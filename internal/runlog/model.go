@@ -15,6 +15,8 @@ const (
 
 	Local     = "local"
 	CoreHTTP  = "core-http"
+	Server    = "server"
+	Queued    = "queued"
 	Running   = "running"
 	Succeeded = "succeeded"
 	Failed    = "failed"
@@ -27,6 +29,13 @@ type Registration struct {
 	ExecutorKind string          `json:"executor_kind"`
 	Input        json.RawMessage `json:"input"`
 	TimeoutMS    int64           `json:"timeout_ms"`
+}
+
+type Submission struct {
+	RunID     string          `json:"run_id"`
+	VersionID string          `json:"version_id,omitempty"`
+	Input     json.RawMessage `json:"input"`
+	TimeoutMS int64           `json:"timeout_ms"`
 }
 
 type Error struct {
@@ -66,8 +75,9 @@ type Record struct {
 	ExecutorKind string          `json:"executor_kind"`
 	Input        json.RawMessage `json:"input"`
 	Result
-	StartedAt  time.Time  `json:"started_at"`
-	DeadlineAt time.Time  `json:"deadline_at"`
+	QueuedAt   *time.Time `json:"queued_at,omitempty"`
+	StartedAt  time.Time  `json:"started_at,omitzero"`
+	DeadlineAt time.Time  `json:"deadline_at,omitzero"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 

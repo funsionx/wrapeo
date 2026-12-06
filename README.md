@@ -9,12 +9,10 @@ A team can publish a small weather lookup once. Later, a colleague or an agent c
 ## How it works
 
 1. **Publish.** A procedure has two files. `wrapeo.json` holds its name, description, and input and output schemas. `main.mjs` contains the JavaScript function.
-2. **Find and run.** The `wrapeo` command-line tool searches the catalog, downloads a specific version, and runs it with Node.js on the user's or agent's machine.
+2. **Find and run.** The `wrapeo` command-line tool searches the catalog and submits the input to Core. A Runner on company infrastructure executes the pinned version and returns its result.
 3. **Inspect.** Wrapeo Core stores packages and run history in PostgreSQL. Use the `run_id` to retrieve the input, version, and result or error.
 
-![Wrapeo architecture showing the client machine, Core, and external services](docs/diagrams/wrapeo-overview.png)
-
-[Editable Draw.io diagram with execution and search flows](docs/diagrams/wrapeo-overview.drawio)
+The CLI talks to Core over HTTPS. Core stores the catalog, queue, and journal in PostgreSQL. Runner uses a private Core API and starts a fresh Node.js sandbox for every job. Analytics lets people inspect runs and configure procedure credentials. [Codebase guide](docs/development.md)
 
 Search uses the procedure name and description by default. The optional hybrid mode adds semantic search through pgvector and a compatible embeddings API. [Hybrid search setup](docs/operations.md#hybrid-search)
 
@@ -22,7 +20,7 @@ Search uses the procedure name and description by default. The optional hybrid m
 
 ### Try locally
 
-1. From the repository root, with Docker Compose, Go, Node.js 26, and `openssl` installed, start the services and build the CLI.
+1. From the repository root, with Docker Compose, Go, and `openssl` installed, start Core, PostgreSQL, Runner, and Analytics, then build the CLI.
 
    ```sh
    make analytics-up
@@ -50,7 +48,7 @@ Search uses the procedure name and description by default. The optional hybrid m
 
 ### Connect an agent
 
-Deploy Core on a company server and give your agent its HTTPS URL. As an Analytics administrator, open **Agent tokens** and issue a token with `catalog:read` and `runs:execute`. For the publishing example below, also select `versions:publish`. Save the token as `WRAPEO_TOKEN` in the agent sandbox's secret settings. Analytics shows the value once. The agent needs a shell and Node.js 26. [Company installation](deploy/company/README.md#enable-agent-tokens)
+Deploy Core on a company server and give your agent its HTTPS URL. As an Analytics administrator, open **Agent tokens** and issue a token with `catalog:read` and `runs:execute`. For the publishing example below, also select `versions:publish`. Save the token as `WRAPEO_TOKEN` in the agent sandbox's secret settings. Analytics shows the value once. The agent needs a shell and the Wrapeo binary. Node.js is supplied by Runner. [Company installation](deploy/company/README.md#enable-agent-tokens)
 
 Choose the CLI `.tar.gz` for the **sandbox's** OS and architecture and match the version of Core. Release downloads include `SHA256SUMS`. For a development build, use the matching CI artifact, or run `make cli` on a matching machine and attach `bin/wrapeo`. Give the agent a download link it can open or attach the archive. [Releases](https://github.com/funsionx/wrapeo/releases) · [CI builds](https://github.com/funsionx/wrapeo/actions/workflows/search.yml)
 
@@ -62,7 +60,7 @@ use the CLI file I attached. Extract an archive if needed and put wrapeo on
 your PATH.
 Run wrapeo auth login --url https://core.example.com using the WRAPEO_TOKEN
 already supplied by the sandbox. Report the connection and permissions
-without printing the token. Check that node --version reports v26.
+without printing the token.
 If you need command syntax, check wrapeo COMMAND --help.
 ```
 

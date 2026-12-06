@@ -66,7 +66,15 @@ export function OverviewPage({
             Browse runs <ArrowRight size={15} aria-hidden />
           </Link>
         </header>
-        <dl className="mb-[27px] grid grid-cols-3 items-start gap-4 border-y border-line pt-[16px] pb-[20px] narrow:gap-[.35rem]">
+        <dl className="mb-[27px] grid grid-cols-4 items-start gap-4 narrow:grid-cols-2 border-y border-line pt-[16px] pb-[20px] narrow:gap-[.35rem]">
+          <div className={countGroup}>
+            <dt className={`${countLabel} narrow:text-[.75rem]`}>Queued</dt>
+            <dd className={`${countValue} text-[1.6rem]`}>
+              <Link to="/runs" search={{ status: 'queued' }}>
+                {counts.queued}
+              </Link>
+            </dd>
+          </div>
           <div className={countGroup}>
             <dt className={`${countLabel} narrow:text-[.75rem]`}>
               Running now
@@ -99,7 +107,7 @@ export function OverviewPage({
                 rows={rows}
                 empty={
                   <Empty title="No runs recorded">
-                    Executions appear here after a procedure starts.
+                    Executions appear here when submitted.
                   </Empty>
                 }
               />

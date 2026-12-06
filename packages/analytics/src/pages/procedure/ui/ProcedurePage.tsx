@@ -9,6 +9,11 @@ import type {
   AccessResult,
   ProcedureAccess as AccessState,
 } from '@/features/manage-procedure-access'
+import {
+  ProcedureSecretReview,
+  type ProcedureSecrets,
+  type SecretResult,
+} from '@/features/manage-procedure-secrets'
 import { Empty } from '@/shared/ui/Empty'
 import { PageHeading } from '@/shared/ui/PageHeading'
 import { Pagination } from '@/shared/ui/Pagination'
@@ -30,6 +35,7 @@ export function ProcedurePage({
   rows,
   hasMore,
   access,
+  secrets,
   loadTokens,
 }: {
   page: number
@@ -38,6 +44,7 @@ export function ProcedurePage({
   rows: VersionSummary[]
   hasMore: boolean
   access?: AccessResult<AccessState | null>
+  secrets?: SecretResult<ProcedureSecrets>
   loadTokens: LoadTokens
 }) {
   return (
@@ -77,6 +84,9 @@ export function ProcedurePage({
         result={access}
         loadTokens={loadTokens}
       />
+      {secrets && (
+        <ProcedureSecretReview slug={procedure.slug} result={secrets} />
+      )}
       <section aria-labelledby="version-history">
         <header className={sectionHeading}>
           <h2 id="version-history">Version history</h2>

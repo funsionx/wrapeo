@@ -357,7 +357,7 @@ func (bins binaries) startCore(t *testing.T, dsn string, settings ...string) (st
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bins.core)
-	cmd.Env = append(os.Environ(), "WRAPEO_DATABASE_URL="+dsn, "WRAPEO_LISTEN_ADDR="+addr, "WRAPEO_TOKEN="+token, "WRAPEO_SEARCH_MODE=lexical")
+	cmd.Env = append(os.Environ(), "WRAPEO_LEGACY_EXECUTION=1", "WRAPEO_DATABASE_URL="+dsn, "WRAPEO_LISTEN_ADDR="+addr, "WRAPEO_TOKEN="+token, "WRAPEO_SEARCH_MODE=lexical")
 	cmd.Env = append(cmd.Env, settings...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	err = cmd.Start()
@@ -400,7 +400,7 @@ func (bins binaries) cliOutput(t *testing.T, baseURL, dir string, args ...string
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bins.cli, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
+	cmd.Env = append(os.Environ(), "WRAPEO_LEGACY_EXECUTION=1", "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
 	output, err := cmd.Output()
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
@@ -417,7 +417,7 @@ func (bins binaries) requireCLIFailure(t *testing.T, baseURL, dir, diagnostic st
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bins.cli, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
+	cmd.Env = append(os.Environ(), "WRAPEO_LEGACY_EXECUTION=1", "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
 	output, err := cmd.Output()
 	var stderr []byte
 	if exit, ok := err.(*exec.ExitError); ok {

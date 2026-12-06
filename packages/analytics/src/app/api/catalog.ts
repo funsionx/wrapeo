@@ -9,6 +9,7 @@ import {
 import * as catalog from '@/entities/catalog/index.server'
 import { requireAdmin } from '@/features/admin-session/index.server'
 import { readProcedureAccess } from '@/features/manage-procedure-access/index.server'
+import { readAdminSecrets } from '@/features/manage-procedure-secrets/index.server'
 import { publisherConnection } from '@/features/publish-candidate/index.server'
 import { agentAdminConnection } from '@/shared/config/core.server'
 
@@ -40,8 +41,14 @@ export const loadVersions = createServerFn()
     if (!result) throw notFound()
     const connection = agentAdminConnection(username)
     if (!connection) return result
-    const access = await readProcedureAccess(connection, result.procedure.slug)
-    return { ...result, access }
+    const { slug, active_version_id } = result.procedure
+    const [access, secrets] = await Promise.all([
+      readProcedureAccess(connection, slug),
+      active_version_id
+        ? readAdminSecrets(connection, slug, active_version_id)
+        : undefined,
+    ])
+    return { ...result, access, secrets }
   })
 
 export const loadVersion = createServerFn()
@@ -50,7 +57,19 @@ export const loadVersion = createServerFn()
     const username = requireAdmin()
     const result = data && (await catalog.inspectVersion(data))
     if (!result) throw notFound()
-    return { ...result, canPublish: Boolean(publisherConnection(username)) }
+    const connection = agentAdminConnection(username)
+    const secrets = connection
+      ? await readAdminSecrets(
+          connection,
+          result.version.slug,
+          result.version.id,
+        )
+      : undefined
+    return {
+      ...result,
+      canPublish: Boolean(publisherConnection(username)),
+      secrets,
+    }
   })
 
 export const loadRuns = createServerFn()

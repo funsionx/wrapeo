@@ -13,6 +13,11 @@ services:
       WRAPEO_CANDIDATE_TOKEN: ${WRAPEO_CANDIDATE_TOKEN:-}
       WRAPEO_AGENT_ADMIN_TOKEN: ${WRAPEO_AGENT_ADMIN_TOKEN:-}
       WRAPEO_LISTEN_ADDR: 0.0.0.0:8080
+      WRAPEO_RUNNER_LISTEN_ADDR: 0.0.0.0:8082
+      WRAPEO_RUNNER_TOKEN_FILE: /run/secrets/runner-token
+      WRAPEO_SECRET_KEY_FILE: /run/secrets/procedure-key
+      WRAPEO_RUNNER_DENY_HOSTS: ${WRAPEO_RUNNER_DENY_HOSTS:-}
+      WRAPEO_LEGACY_EXECUTION: ${WRAPEO_LEGACY_EXECUTION:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:-}
@@ -22,6 +27,12 @@ services:
       PGUSER: wrapeo
       PGPASSWORD: ${WRAPEO_POSTGRES_PASSWORD:?set WRAPEO_POSTGRES_PASSWORD}
       PGSSLMODE: disable
+    secrets:
+      - runner-token
+      - procedure-key
+    networks:
+      - default
+      - runner-control
     ports:
       - "127.0.0.1:${WRAPEO_PORT:-8080}:8080"
     healthcheck:
@@ -29,6 +40,19 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+
+  runner:
+    extends:
+      file: deploy/company/compose.runner-base.yaml
+      service: runner
+    depends_on:
+      core:
+        condition: service_healthy
+    build:
+      context: .
+      dockerfile: packages/runner/Dockerfile
+    security_opt:
+      - seccomp=./deploy/company/runner-seccomp.json
 
   postgres:
     image: postgres:17-alpine
@@ -47,3 +71,13 @@ services:
 
 volumes:
   postgres-data:
+
+secrets:
+  runner-token:
+    file: ${WRAPEO_RUNNER_TOKEN_PATH:-./.secrets/runner-token}
+  procedure-key:
+    file: ${WRAPEO_SECRET_KEY_PATH:-./.secrets/procedure-key}
+
+networks:
+  runner-control:
+    internal: true
