@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,14 +21,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func executeRun(ctx context.Context, client client, slug, inputFile, version string) (record runlog.Record, err error) {
+func executeRun(ctx context.Context, client client, slug, inputArg, version string) (record runlog.Record, err error) {
 	ctx, finishRun := telemetry.Start(ctx, "wrapeo.run", trace.SpanKindInternal)
 	defer func() { finishRun(err == nil && record.Status == runlog.Succeeded) }()
 	timeout, err := runTimeout()
 	if err != nil {
 		return record, err
 	}
-	raw, err := readFile(inputFile, runlog.MaxValueBytes)
+	raw, err := readRunInput(inputArg)
 	if err != nil {
 		return record, err
 	}
@@ -41,8 +42,16 @@ func executeRun(ctx context.Context, client client, slug, inputFile, version str
 	if err != nil {
 		return record, err
 	}
+	executionSettings, err := procedure.ParseExecution(exported.Manifest)
+	if err != nil {
+		return record, err
+	}
+	executor := runlog.Local
+	if executionSettings.Runtime == procedure.RuntimeCoreHTTP {
+		executor = runlog.CoreHTTP
+	}
 	request := runlog.Registration{
-		RunID: newRunID(), VersionID: exported.VersionID, ExecutorKind: runlog.Local,
+		RunID: newRunID(), VersionID: exported.VersionID, ExecutorKind: executor,
 		Input: input, TimeoutMS: timeout.Milliseconds(),
 	}
 	// Start the local budget before sending registration. This is conservative
@@ -61,6 +70,9 @@ func executeRun(ctx context.Context, client client, slug, inputFile, version str
 	finishRegistration(err == nil)
 	if err != nil {
 		return record, runRequestFailure("register", request.RunID, err)
+	}
+	if executor == runlog.CoreHTTP {
+		return awaitCoreRun(ctx, client, request, record, deadline)
 	}
 	if record.FinishedAt != nil {
 		return record, nil
@@ -91,6 +103,43 @@ func executeRun(ctx context.Context, client client, slug, inputFile, version str
 		return record, runRequestFailure("deliver result for", request.RunID, err)
 	}
 	return finished, nil
+}
+
+func awaitCoreRun(ctx context.Context, client client, request runlog.Registration, record runlog.Record, deadline time.Time) (runlog.Record, error) {
+	wait, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	ticker := time.NewTicker(150 * time.Millisecond)
+	defer ticker.Stop()
+	for record.Status == runlog.Running {
+		select {
+		case <-wait.Done():
+			return record, runRequestFailure("confirm result for", request.RunID, &retryableRequestError{wait.Err()})
+		case <-ticker.C:
+			updated, err := inspectRun(wait, client, request.RunID)
+			if err != nil {
+				if wait.Err() != nil {
+					err = &retryableRequestError{wait.Err()}
+				}
+				return record, runRequestFailure("confirm result for", request.RunID, err)
+			}
+			if !updated.MatchesRegistration(request) {
+				return record, runRequestFailure("confirm result for", request.RunID, &retryableRequestError{errors.New("invalid Core acknowledgement")})
+			}
+			record = updated
+		}
+	}
+	return record, nil
+}
+
+func readRunInput(value string) ([]byte, error) {
+	// Preserve existing paths, including filenames that are also valid JSON.
+	if _, err := os.Stat(value); err == nil {
+		return readFile(value, runlog.MaxValueBytes)
+	}
+	if raw := []byte(value); json.Valid(raw) {
+		return raw, nil
+	}
+	return nil, errors.New("--input must be a readable JSON file or a valid JSON value")
 }
 
 type unconfirmedRunError struct {

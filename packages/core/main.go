@@ -15,6 +15,7 @@ import (
 
 	"wrapeo/internal/telemetry"
 	"wrapeo/packages/core/internal/catalog"
+	"wrapeo/packages/core/internal/connections"
 	"wrapeo/packages/core/internal/embedding"
 	"wrapeo/packages/core/internal/postgres"
 
@@ -59,6 +60,10 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	connectionCatalog, err := connections.Load(os.Getenv("WRAPEO_CONNECTIONS_FILE"))
+	if err != nil {
+		return err
+	}
 	defer telemetry.Setup("wrapeo-core")()
 
 	startup, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -83,7 +88,7 @@ func run(ctx context.Context) error {
 	}
 
 	server := &http.Server{
-		Handler:           newHandler(store, search, token, candidateToken, managerToken),
+		Handler:           newHandler(store, search, connectionCatalog, token, candidateToken, managerToken),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

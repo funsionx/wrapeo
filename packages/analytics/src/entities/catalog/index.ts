@@ -1,6 +1,7 @@
 export type {
   CatalogCounts,
   Procedure,
+  ProcedureCard,
   Run,
   RunSummary,
   Version,

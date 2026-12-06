@@ -9,15 +9,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s Store) Search(ctx context.Context, query string) ([]procedure.SearchResult, error) {
-	return lexicalSearch(ctx, s.DB, query)
+func (s Store) Search(ctx context.Context, query string, agent *string) ([]procedure.SearchResult, error) {
+	return lexicalSearch(ctx, s.DB, query, agent)
 }
 
 type searchQueryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
-func lexicalSearch(ctx context.Context, db searchQueryer, query string) ([]procedure.SearchResult, error) {
+func lexicalSearch(ctx context.Context, db searchQueryer, query string, agent *string) ([]procedure.SearchResult, error) {
 	return queryResults(ctx, db, `
 		WITH search AS MATERIALIZED (
 			SELECT wrapeo_search_terms('simple', replace($1, '-', ' ')) AS literal,
@@ -35,6 +35,7 @@ func lexicalSearch(ctx context.Context, db searchQueryer, query string) ([]proce
 			CROSS JOIN LATERAL (
 				SELECT replace(p.slug, '-', ' ') AS slug_words, v.manifest ->> 'description' AS description
 			) fields
+			WHERE wrapeo_can_read_version_v1(p.protected, v.id, $2)
 		)
 		SELECT m.slug, m.description, m.id
 		FROM matches m CROSS JOIN search
@@ -45,24 +46,27 @@ func lexicalSearch(ctx context.Context, db searchQueryer, query string) ([]proce
 		                                          m.slug_words)) AS slug_terms(word)
 		          WHERE word = ANY(CASE WHEN m.literal THEN search.literal ELSE search.stemmed END)) DESC,
 		         m.slug COLLATE "C"
-		LIMIT 50`, query)
+		LIMIT 50`, query, agent)
 }
 
-func (s Store) NeedsQueryEmbedding(ctx context.Context, query, profileID string, dimensions int) (bool, error) {
+func (s Store) NeedsQueryEmbedding(ctx context.Context, query, profileID string, dimensions int, agent *string) (bool, error) {
 	var needed bool
 	err := s.DB.QueryRow(ctx, `
-		SELECT NOT EXISTS (SELECT 1 FROM procedures WHERE slug = lower($1 COLLATE "C"))
+		SELECT NOT EXISTS (
+			SELECT 1 FROM procedures p WHERE p.slug = lower($1 COLLATE "C")
+			  AND wrapeo_can_read_version_v1(p.protected, p.active_version_id, $4)
+		)
 		   AND EXISTS (
 			SELECT 1 FROM procedure_embeddings e JOIN procedures p ON p.active_version_id = e.version_id
-			WHERE e.profile_id = $2 AND e.dimensions = $3 AND e.embedding IS NOT NULL
-		   )`, query, profileID, dimensions).Scan(&needed)
+			WHERE e.profile_id = $2 AND e.dimensions = $3 AND e.embedding IS NOT NULL AND NOT p.protected
+		   )`, query, profileID, dimensions, agent).Scan(&needed)
 	return needed, err
 }
 
-func (s Store) SearchHybrid(ctx context.Context, query, profileID string, vector []float32, minCosine float64) (lexical, semantic []procedure.SearchResult, err error) {
+func (s Store) SearchHybrid(ctx context.Context, query, profileID string, vector []float32, minCosine float64, agent *string) (lexical, semantic []procedure.SearchResult, err error) {
 	err = pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		lexical, err = lexicalSearch(ctx, tx, query)
+		lexical, err = lexicalSearch(ctx, tx, query, agent)
 		if err != nil {
 			return err
 		}
@@ -76,7 +80,7 @@ func (s Store) SearchHybrid(ctx context.Context, query, profileID string, vector
 				FROM procedure_embeddings e
 				JOIN procedures p ON p.active_version_id = e.version_id
 				JOIN procedure_versions v ON v.id = e.version_id AND v.procedure_id = p.id
-				WHERE e.profile_id = $1 AND e.dimensions = $2 AND e.embedding IS NOT NULL
+				WHERE e.profile_id = $1 AND e.dimensions = $2 AND e.embedding IS NOT NULL AND NOT p.protected
 			)
 			SELECT slug, description, id
 			FROM candidates

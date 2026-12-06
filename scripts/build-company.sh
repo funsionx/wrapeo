@@ -13,7 +13,7 @@ staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 bundle="wrapeo-company-$revision"
 mkdir "$staging/$bundle"
-cp deploy/company/{compose.yaml,compose.core.yaml,compose.external.yaml,compose.analytics.yaml,.env.example,README.md,init-env.sh,provision-analytics.sh,analytics-role.sql} "$staging/$bundle/"
+cp deploy/company/{compose.yaml,compose.core.yaml,compose.external.yaml,compose.analytics.yaml,compose.connections.yaml,.env.example,README.md,init-env.sh,provision-analytics.sh,analytics-role.sql} "$staging/$bundle/"
 cp compose.hybrid.yaml LICENSE "$staging/$bundle/"
 printf '\nWRAPEO_CORE_IMAGE=%s\n' "$core_image" >> "$staging/$bundle/.env.example"
 if [[ -n $analytics_image ]]; then

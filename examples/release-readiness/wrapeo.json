@@ -1,0 +1,70 @@
+{
+  "slug": "release-readiness",
+  "description": "Check simulated GitHub CI and Linear blockers before a release. Offline demo with retries, polling and deterministic failure scenarios.",
+  "format_version": 1,
+  "runtime": "node26-esm",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "release": {
+        "type": "string"
+      },
+      "scenario": {
+        "enum": [
+          "slow-success",
+          "blocked",
+          "partial",
+          "broken"
+        ]
+      },
+      "step_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "maximum": 2500
+      }
+    },
+    "required": [
+      "release",
+      "scenario",
+      "step_ms"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "release": {
+        "type": "string"
+      },
+      "decision": {
+        "enum": [
+          "ready",
+          "blocked",
+          "inconclusive"
+        ]
+      },
+      "polls": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "retries": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "findings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "release",
+      "decision",
+      "polls",
+      "retries",
+      "findings"
+    ]
+  }
+}

@@ -79,7 +79,12 @@ test('forwards normalized list filters and preserves the requested record ID', a
   vi.mocked(catalog.procedures).mockResolvedValue(list)
   vi.mocked(catalog.runs).mockResolvedValue(list)
   const versions = {
-    procedure: { id, slug: 'weather', active_version_id: null },
+    procedure: {
+      id,
+      slug: 'weather',
+      active_version_id: null,
+      protected: false,
+    },
     ...list,
   }
   vi.mocked(catalog.versions).mockResolvedValue(versions)
@@ -127,5 +132,73 @@ test('treats malformed IDs and absent rows as not found', async () => {
     expect(query).not.toHaveBeenCalled()
     expect(isNotFound(await load(id).catch((error) => error))).toBe(true)
     expect(query).toHaveBeenCalledTimes(1)
+  }
+})
+
+test('reads exact-version grants from Core only for entitled signed-in administrators', async () => {
+  const versions = {
+    procedure: { id, slug: 'weather', active_version_id: id, protected: true },
+    rows: [],
+    hasMore: false,
+  }
+  vi.mocked(catalog.versions).mockResolvedValue(versions)
+  vi.mocked(requireAdmin).mockReturnValue('operator')
+  const fetchCore = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', fetchCore)
+  vi.stubEnv('WRAPEO_ANALYTICS_TOKEN_ADMINS', 'manager')
+  vi.stubEnv('WRAPEO_AGENT_ADMIN_TOKEN', 'fixture-private-management-key')
+  vi.stubEnv('WRAPEO_ANALYTICS_CORE_URL', 'http://core:8080')
+  try {
+    expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual(versions)
+    expect(fetchCore).not.toHaveBeenCalled()
+
+    vi.mocked(requireAdmin).mockReturnValue('manager')
+    fetchCore.mockResolvedValueOnce(
+      Response.json({
+        protected: true,
+        grants: [
+          {
+            agent_token_id: id,
+            agent_name: 'Runner',
+            version_id: id,
+            credential: 'private',
+          },
+        ],
+        credential: 'private',
+      }),
+    )
+    expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual({
+      ...versions,
+      access: {
+        data: {
+          protected: true,
+          grants: [{ versionId: id, tokenId: id, agentName: 'Runner' }],
+        },
+      },
+    })
+    expect(fetchCore).toHaveBeenLastCalledWith(
+      new URL('http://core:8080/v1/auth/procedures/weather/access'),
+      expect.objectContaining({
+        method: 'GET',
+        redirect: 'error',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer fixture-private-management-key',
+        }),
+      }),
+    )
+
+    fetchCore.mockResolvedValueOnce(
+      Response.json({
+        protected: true,
+        grants: [{ version_id: '../invalid' }],
+      }),
+    )
+    expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual({
+      ...versions,
+      access: { error: 'unavailable' },
+    })
+  } finally {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   }
 })

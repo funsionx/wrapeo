@@ -2,6 +2,7 @@ import { Pool, type QueryResultRow } from 'pg'
 import type {
   CatalogCounts,
   Procedure,
+  ProcedureCard,
   Run,
   RunSummary,
   Version,
@@ -92,11 +93,14 @@ export function recentRuns() {
 }
 
 export async function procedures(q: string, page: number) {
-  const rows = await query<Procedure>(
+  const rows = await query<ProcedureCard>(
     `
-    SELECT id, slug, active_version_id FROM analytics_procedures_v1
-    WHERE ($1 = '' OR slug ILIKE $2)
-    ORDER BY slug, id LIMIT $3 OFFSET $4
+    SELECT p.id, p.slug, p.active_version_id, p.protected,
+           v.manifest::jsonb ->> 'description' AS description
+    FROM analytics_procedures_v1 p
+    LEFT JOIN analytics_versions_v1 v ON v.id = p.active_version_id
+    WHERE ($1 = '' OR p.slug ILIKE $2)
+    ORDER BY p.slug, p.id LIMIT $3 OFFSET $4
   `,
     [q, literalSubstring(q), pageSize + 1, (page - 1) * pageSize],
   )
@@ -105,7 +109,7 @@ export async function procedures(q: string, page: number) {
 
 export async function versions(procedureId: string, page: number) {
   const [procedure] = await query<Procedure>(
-    'SELECT id, slug, active_version_id FROM analytics_procedures_v1 WHERE id = $1',
+    'SELECT id, slug, active_version_id, protected FROM analytics_procedures_v1 WHERE id = $1',
     [procedureId],
   )
   if (!procedure) return null
@@ -198,6 +202,14 @@ export async function inspectVersion(
 export async function versionSlug(id: string): Promise<string | null> {
   const [row] = await query<{ slug: string }>(
     'SELECT slug FROM analytics_versions_v1 WHERE id = $1',
+    [id],
+  )
+  return row?.slug ?? null
+}
+
+export async function procedureSlug(id: string): Promise<string | null> {
+  const [row] = await query<{ slug: string }>(
+    'SELECT slug FROM analytics_procedures_v1 WHERE id = $1',
     [id],
   )
   return row?.slug ?? null

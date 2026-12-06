@@ -14,6 +14,7 @@ const (
 	DefaultTimeout = 30 * time.Second
 
 	Local     = "local"
+	CoreHTTP  = "core-http"
 	Running   = "running"
 	Succeeded = "succeeded"
 	Failed    = "failed"

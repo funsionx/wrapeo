@@ -41,6 +41,7 @@ const procedure: Procedure = {
   id: procedureId,
   slug: 'weather-outlook',
   active_version_id: versionId,
+  protected: false,
 }
 const version: Version = {
   id: versionId,
@@ -150,7 +151,16 @@ test('renders summary counts, selected navigation, and asynchronous run activity
 
 test('normalizes catalog searches and preserves filters across pagination', async () => {
   vi.mocked(catalog.loadProcedures).mockResolvedValue({
-    rows: [procedure, { id: runId, slug: 'inactive', active_version_id: null }],
+    rows: [
+      { ...procedure, protected: true, description: 'Summarize weather.' },
+      {
+        id: runId,
+        slug: 'inactive',
+        active_version_id: null,
+        protected: false,
+        description: null,
+      },
+    ],
     hasMore: true,
   })
   expect(await redirectLocation('/procedures?q=%20weather%20&page=02')).toBe(
@@ -163,6 +173,9 @@ test('normalizes catalog searches and preserves filters across pagination', asyn
   expect(html).toContain(`/procedures/${procedureId}`)
   expect(html).toContain(`/versions/${versionId}`)
   expect(html).toContain('No active version')
+  expect(html).toContain('Protected procedure')
+  expect(html).toContain('Summarize weather.')
+  expect(html).not.toContain('<table')
   expect(html).toContain('/procedures?q=weather')
   expect(html).toContain('/procedures?q=weather&amp;page=3')
   vi.mocked(catalog.loadProcedures).mockResolvedValue({
@@ -258,9 +271,12 @@ test('renders version details, highlights real payloads, and scopes history to t
   expect(html).toContain('9007199254740993')
   expect(html).toContain(`/procedures/${procedureId}`)
   expect(html).toContain(`/runs?version=${versionId}`)
-  expect(html.indexOf('Last 3 runs')).toBeLessThan(
-    html.indexOf('Input → Wrapeo → Output'),
-  )
+  const sourceHeading = html.indexOf('<h2 id="source-heading">Source</h2>')
+  const flowHeading = html.indexOf('Input → Source execution → Output')
+  expect(sourceHeading).toBeGreaterThan(html.indexOf('Last 3 runs'))
+  expect(flowHeading).toBeGreaterThan(sourceHeading)
+  expect(html.slice(flowHeading)).toContain('>Source execution</h3>')
+  expect(html.slice(flowHeading)).not.toContain('JavaScript source')
 
   vi.mocked(catalog.loadVersion).mockResolvedValue({
     version: {

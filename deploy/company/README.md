@@ -69,7 +69,34 @@ printf '\nWRAPEO_AGENT_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
 docker compose -f compose.yaml -f compose.analytics.yaml up -d --wait
 ```
 
-Core and the Analytics server share this credential only for token management. Signing into Analytics continues to use the administrator's own username and password. From **Agent tokens**, issue separate credentials for individual sandboxes, assign only the permissions they need, and share the displayed values through sandbox secrets. Postgres stores a hash and metadata for each token. Revoke a lost token in Analytics and issue a replacement. [CLI authentication and permissions](https://github.com/funsionx/wrapeo/blob/main/docs/operations.md#authenticate-the-cli)
+Core and the Analytics server share this credential for token and procedure access management. Signing into Analytics uses the administrator's own username and password. From **Agent tokens**, issue separate credentials for individual sandboxes, assign only the permissions they need, and share the displayed values through sandbox secrets. From a procedure's detail page, enable protection and grant an agent access to the version it should use. PostgreSQL stores a hash and metadata for each token. Revoke a lost token in Analytics and issue a replacement. [CLI authentication and permissions](https://github.com/funsionx/wrapeo/blob/main/docs/operations.md#authenticate-the-cli)
+
+### Configure a procedure connection
+
+Run Core on a host the agent cannot administer. Give Core read access to a private directory outside the repository. Set `WRAPEO_CONNECTIONS_DIR` to this host directory in `.env`. With the supplied image, account `65532:65532` needs access to the mounted files. Use the same Compose files and project name for subsequent restarts.
+
+Create a one-line bearer token file such as `billing.token` in that directory using your server secret manager or administrator. Keep the token out of the manifest, the CLI input and the agent's environment. Create `connections.json` in the same directory with one entry per approved version. Replace the sample UUID and URL. In this example the provider endpoint accepts `month` and returns a top-level integer field named `count`.
+
+```json
+[
+  {
+    "name": "billing",
+    "version_id": "00000000-0000-0000-0000-000000000001",
+    "url": "https://billing.example.com/api/invoice-count",
+    "token_file": "/run/wrapeo-connections/billing.token",
+    "query": ["month"],
+    "output": ["count"]
+  }
+]
+```
+
+Restart Core with the connection overlay. Include `-f compose.analytics.yaml` if you use Analytics. From a source checkout and the repository root, use `-f deploy/company/compose.connections.yaml` for the overlay.
+
+```sh
+docker compose -f compose.yaml -f compose.connections.yaml up -d --wait core
+```
+
+Core loads the connection mapping at startup and reads each token file on demand. Replace the token file atomically to rotate a credential for the same account. To change the account or destination, configure a new procedure version and grant it explicitly. Use an HTTPS endpoint under operator control and choose output fields the agent may see. The pilot allows plain HTTP on literal loopback for local testing. Core keeps provider bodies, redirects and errors out of the agent response except for the configured fields. The provider endpoint receives the bearer token for authentication.
 
 ## Use a company-managed PostgreSQL database
 

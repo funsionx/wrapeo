@@ -4,7 +4,9 @@ export type Procedure = {
   id: string
   slug: string
   active_version_id: string | null
+  protected: boolean
 }
+export type ProcedureCard = Procedure & { description: string | null }
 export type VersionSummary = {
   id: string
   procedure_id: string

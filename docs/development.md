@@ -36,20 +36,25 @@ Versions are immutable. The digest covers the canonical manifest and the exact J
 4. The CLI sends the result to `PUT /v1/runs/{id}/result`. A network retry keeps the original run ID and request body. An identical delivery returns the existing record. Different content for that ID returns `409`. Retries only deliver HTTP requests.
 5. Core presents unfinished runs past their deadline as `unknown`. The SQL read query derives this status. An unfinished record can still accept a late result. Once the executor has delivered a terminal outcome, the ordinary retry rules apply.
 
-History includes every version of a procedure and filters agent requests to runs registered by that token. Results sort by `started_at` and then `run_id`, both descending. The cursor includes both values, so equal timestamps remain pageable. `runs` returns summaries, while `inspect` returns the complete input and output. [CLI execution](../packages/cli/runs.go) · [Run storage](../packages/core/internal/postgres/runs.go) · [Cursor pagination](../packages/core/internal/postgres/history.go)
+History includes every version of a procedure. Agent requests are filtered to records registered by that token and covered by its version grants where protection is enabled. Results sort by `started_at` and then `run_id`, both descending. The cursor includes both values, so equal timestamps remain pageable. `runs` returns summaries, while `inspect` returns the complete input and output. [CLI execution](../packages/cli/runs.go) · [Run storage](../packages/core/internal/postgres/runs.go) · [Cursor pagination](../packages/core/internal/postgres/history.go)
 
 ### Search and indexing
 
 `wrapeo find QUERY` calls `GET /v1/procedures?q=...`. The default mode ranks active versions using their slugs and description text in PostgreSQL. In hybrid mode, Core can get a query embedding and merge lexical and vector results by their positions in the two ranked lists. An exact slug, missing ready vectors, or a provider failure routes to lexical search.
 
-The hybrid worker looks for active versions that need vectors for the current model profile. It leases a job in PostgreSQL, calls the model outside the transaction, and updates the job only if it still owns the attempt. The index lives in the same database. Publication and activation continue while the model is unavailable. [Search and rank fusion](../packages/core/internal/catalog/hybrid.go) · [Indexing worker](../packages/core/internal/catalog/worker.go)
+The hybrid worker leases jobs for unprotected active versions with missing vectors. It holds a per-procedure advisory lock during the model request so protection can take effect without a concurrent send. The claim transaction stays separate, and the worker updates the job only if it still owns the attempt and the version remains active and unprotected. Publication and activation continue while the model is unavailable. [Search and rank fusion](../packages/core/internal/catalog/hybrid.go) · [Indexing worker](../packages/core/internal/catalog/worker.go)
+
+### Core HTTP execution
+
+The CLI submits `executor_kind: core-http` for `core-http-v1` manifests. Core verifies the runtime, agent grant and protected state before registering a run. The server-only adapter resolves the operator's version binding, reads the credential at dispatch, and returns validated output fields. Only Core writes the result. Analytics uses the same run views for both execution kinds. [Core run handlers](../packages/core/runs.go) · [Connection adapter](../packages/core/internal/connections/connections.go)
 
 ## Data and startup
 
-- `procedures` stores the slug and the active version pointer.
+- `procedures` stores the slug, active version pointer and protection flag.
 - `procedure_versions` stores the package, digest, and optional parent version.
 - `runs` pins each input, result, deadline, and status to a concrete `version_id` and records the issuing agent token ID for agent runs.
 - `agent_tokens` stores the token hash, scopes, expiration and revocation timestamps.
+- `procedure_access_grants` grants protected version access to a specific agent token ID.
 - `procedure_embeddings` stores derived vectors and job state by model profile and version in hybrid mode.
 
 Core applies the [base migrations](../packages/core/internal/postgres/migrations) before opening the HTTP port. It applies the [hybrid migration](../packages/core/internal/postgres/hybrid) separately after checking that `vector` is available. Add a new migration for a schema change so existing installations receive it at startup.

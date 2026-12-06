@@ -78,9 +78,9 @@ Find the forecast URL from the points endpoint and return three daytime
 periods for Seattle, with the date, temperature in Fahrenheit, precipitation
 chance, and a short outlook for each day.
 
-Save input.json with latitude 47.6062, longitude -122.3321, and days 3.
 Use wrapeo publish on the procedure, then search for "weather forecast" with
-wrapeo find. Run the slug you published with wrapeo run and the input file.
+wrapeo find. Run the slug you published with wrapeo run. Pass
+'{"latitude":47.6062,"longitude":-122.3321,"days":3}' to --input as one argument.
 If the slug is taken on this Core, publish under a unique slug. Show the
 manifest and JSON receipts in short excerpts, then summarize the actual result.
 ```
@@ -110,7 +110,7 @@ These excerpts come from one run on November 29, 2026. The description is shorte
 }
 ```
 
-`input.json` contains the coordinates and the number of daytime periods to return.
+The run input contains the coordinates and the number of daytime periods to return.
 
 ```json
 { "latitude": 47.6062, "longitude": -122.3321, "days": 3 }
@@ -137,7 +137,13 @@ These excerpts come from one run on November 29, 2026. The description is shorte
 ]
 ```
 
-**Run and summarize.** `wrapeo run weather-outlook --input input.json` runs the selected version in the sandbox and records the result in Core. This example shows three forecast periods.
+**Run and summarize.** Pass JSON inline for a short request or pass the path to a JSON file with `--input`. The CLI runs the selected version in the sandbox and records the result in Core.
+
+```sh
+wrapeo run weather-outlook --input '{"latitude":47.6062,"longitude":-122.3321,"days":3}'
+```
+
+This example shows three forecast periods.
 
 ```json
 {

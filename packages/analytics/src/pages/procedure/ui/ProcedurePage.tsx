@@ -5,6 +5,10 @@ import type {
   VersionSummary,
 } from '@/entities/catalog'
 import { Status } from '@/entities/catalog/ui'
+import type {
+  AccessResult,
+  ProcedureAccess as AccessState,
+} from '@/features/manage-procedure-access'
 import { Empty } from '@/shared/ui/Empty'
 import { PageHeading } from '@/shared/ui/PageHeading'
 import { Pagination } from '@/shared/ui/Pagination'
@@ -17,6 +21,7 @@ import {
   sectionHeading,
 } from '@/shared/ui/styles'
 import { Timestamp } from '@/shared/ui/Timestamp'
+import { type LoadTokens, ProcedureAccess } from './ProcedureAccess'
 
 export function ProcedurePage({
   page,
@@ -24,12 +29,16 @@ export function ProcedurePage({
   procedure,
   rows,
   hasMore,
+  access,
+  loadTokens,
 }: {
   page: number
   params: { procedureId: string }
   procedure: ProcedureRecord
   rows: VersionSummary[]
   hasMore: boolean
+  access?: AccessResult<AccessState | null>
+  loadTokens: LoadTokens
 }) {
   return (
     <>
@@ -61,6 +70,13 @@ export function ProcedurePage({
           </dd>
         </div>
       </dl>
+      <ProcedureAccess
+        key={procedure.id}
+        procedure={procedure}
+        rows={rows}
+        result={access}
+        loadTokens={loadTokens}
+      />
       <section aria-labelledby="version-history">
         <header className={sectionHeading}>
           <h2 id="version-history">Version history</h2>

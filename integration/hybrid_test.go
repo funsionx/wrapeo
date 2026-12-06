@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -75,6 +76,61 @@ func TestHybrid(t *testing.T) {
 		exact := decode[[]searchResult](t, bins.cliOutput(t, baseURL, t.TempDir(), "find", strings.ToUpper(entry.slug)))
 		if len(exact) == 0 || exact[0].Slug != entry.slug || queryCalls.Load() != before {
 			t.Fatal("an exact slug must rank first without calling the query model")
+		}
+	})
+	t.Run("uses lexical search for protected procedures and skips their embedding jobs", func(t *testing.T) {
+		const manager = "test-hybrid-token-manager"
+		dsn := hybridSchema(t, databaseURL)
+		core, stop := bins.startCore(t, dsn, "WRAPEO_AGENT_ADMIN_TOKEN="+manager)
+		protect := func(core, slug string) {
+			t.Helper()
+			requireResponse(t, http.MethodPut, core+"/v1/auth/procedures/"+slug+"/access", manager,
+				[]byte(`{"protected":true}`), http.StatusOK)
+		}
+		publishCatalogPackage(t, core, catalogEntry{"internal-billing", "Review restricted invoices."})
+		publishCatalogPackage(t, core, catalogEntry{"former-public", "Review customer invoices."})
+		publishCatalogPackage(t, core, catalogEntry{"public-changelog", "Report release updates."})
+		protect(core, "internal-billing")
+		stop()
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		var held atomic.Bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			input := embeddingInput(t, r)
+			if strings.HasPrefix(input, "doc:internal-billing") {
+				t.Error("sent a protected procedure description to the provider")
+			}
+			if strings.HasPrefix(input, "doc:former-public") && held.CompareAndSwap(false, true) {
+				close(started)
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			fmt.Fprint(w, `{"data":[{"embedding":[1,0]}]}`)
+		}))
+		defer server.Close()
+		defer unblock()
+		core, _ = bins.startCore(t, dsn, append(hybridSettings(server.URL), "WRAPEO_AGENT_ADMIN_TOKEN="+manager)...)
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("indexing never reached the provider")
+		}
+		requireResponse(t, http.MethodPut, core+"/v1/auth/procedures/former-public/access", manager,
+			[]byte(`{"protected":true}`), http.StatusConflict)
+		unblock()
+		awaitSearch(t, core, "different meaning", "former-public", "public-changelog")
+		protect(core, "former-public")
+		if got := resultSlugs(found(t, core, "different meaning")); !slices.Equal(got, []string{"public-changelog"}) {
+			t.Fatalf("semantic search returned protected versions: %v", got)
+		}
+		if got := resultSlugs(found(t, core, "internal-billing")); !slices.Equal(got, []string{"internal-billing"}) {
+			t.Fatalf("operator lexical search returned %v", got)
 		}
 	})
 	t.Run("fuses ties, falls back and excludes the old active version", func(t *testing.T) {

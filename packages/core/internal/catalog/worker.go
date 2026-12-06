@@ -49,11 +49,24 @@ func (h *Hybrid) RunWorker(ctx context.Context) {
 
 func (h *Hybrid) embedJob(ctx context.Context, job postgres.EmbeddingJob) time.Duration {
 	start := time.Now()
-	request, cancel := context.WithTimeout(ctx, h.config.WorkerTimeout)
-	vector, err := h.client.Embed(request, h.config.DocumentPrefix+job.Slug+"\n"+job.Description)
-	cancel()
+	var vector []float32
+	var err error
+	sent, lockErr := h.store.WithPublicEmbedding(ctx, job, func() {
+		request, cancel := context.WithTimeout(ctx, h.config.WorkerTimeout)
+		defer cancel()
+		vector, err = h.client.Embed(request, h.config.DocumentPrefix+job.Slug+"\n"+job.Description)
+	})
 	if ctx.Err() != nil {
-		// Leave the reservation available to another worker when the lease expires.
+		return 0
+	}
+	if lockErr != nil {
+		log.Printf("embedding worker failed kind=dispatch attempt=%d", job.Attempt)
+		return time.Second
+	}
+	if !sent {
+		if err := h.store.RetryEmbedding(ctx, h.profileID, job, time.Second); err != nil {
+			log.Printf("embedding worker failed kind=reschedule attempt=%d", job.Attempt)
+		}
 		return 0
 	}
 	if err == nil {

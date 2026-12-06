@@ -23,13 +23,13 @@ func NewHybrid(store postgres.Store, config embedding.Config) *Hybrid {
 	return &Hybrid{store: store, config: config, client: embedding.NewClient(config), profileID: config.ProfileID()}
 }
 
-func (h *Hybrid) Search(ctx context.Context, query string) ([]procedure.SearchResult, error) {
-	needed, err := h.store.NeedsQueryEmbedding(ctx, query, h.profileID, h.config.Dimensions)
+func (h *Hybrid) Search(ctx context.Context, query string, agent *string) ([]procedure.SearchResult, error) {
+	needed, err := h.store.NeedsQueryEmbedding(ctx, query, h.profileID, h.config.Dimensions, agent)
 	if err != nil {
 		return nil, err
 	}
 	if !needed {
-		return h.store.Search(ctx, query)
+		return h.store.Search(ctx, query, agent)
 	}
 
 	start := time.Now()
@@ -41,10 +41,10 @@ func (h *Hybrid) Search(ctx context.Context, query string) ([]procedure.SearchRe
 	}
 	if err != nil {
 		log.Printf("embedding query failed kind=%s duration=%s", err, time.Since(start))
-		return h.store.Search(ctx, query)
+		return h.store.Search(ctx, query, agent)
 	}
 
-	lexical, semantic, err := h.store.SearchHybrid(ctx, query, h.profileID, vector, h.config.MinCosine)
+	lexical, semantic, err := h.store.SearchHybrid(ctx, query, h.profileID, vector, h.config.MinCosine, agent)
 	if err != nil {
 		return nil, err
 	}

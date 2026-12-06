@@ -1,0 +1,23 @@
+{
+  "slug": "account-summary",
+  "description": "Read the number of invoices for a month from a company billing account.",
+  "format_version": 1,
+  "runtime": "core-http-v1",
+  "connection": "billing",
+  "input_schema": {
+    "type": "object",
+    "required": ["month"],
+    "additionalProperties": false,
+    "properties": {
+      "month": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "required": ["count"],
+    "additionalProperties": false,
+    "properties": {
+      "count": { "type": "integer", "minimum": 0 }
+    }
+  }
+}

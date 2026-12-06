@@ -17,7 +17,12 @@ vi.mock('pg', () => ({
 }))
 
 const id = 'a0000000-0000-0000-0000-000000000001'
-const procedure = { id, slug: 'weather', active_version_id: null }
+const procedure = {
+  id,
+  slug: 'weather',
+  active_version_id: null,
+  protected: false,
+}
 const counts = {
   procedures: '1',
   versions: '2',

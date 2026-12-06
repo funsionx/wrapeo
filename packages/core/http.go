@@ -14,6 +14,7 @@ import (
 
 	"wrapeo/internal/procedure"
 	"wrapeo/internal/telemetry"
+	"wrapeo/packages/core/internal/connections"
 	"wrapeo/packages/core/internal/postgres"
 
 	"github.com/jackc/pgx/v5"
@@ -22,14 +23,15 @@ import (
 )
 
 type api struct {
-	store postgres.Store
-	find  func(context.Context, string) ([]procedure.SearchResult, error)
+	store       postgres.Store
+	find        func(context.Context, string, *string) ([]procedure.SearchResult, error)
+	connections connections.Catalog
 }
 
 const candidatePublicationRoute = "POST /v1/procedures/{slug}/versions/{parent}/candidate"
 
-func newHandler(store postgres.Store, find func(context.Context, string) ([]procedure.SearchResult, error), token, candidateToken, managerToken string) http.Handler {
-	api := api{store: store, find: find}
+func newHandler(store postgres.Store, find func(context.Context, string, *string) ([]procedure.SearchResult, error), catalog connections.Catalog, token, candidateToken, managerToken string) http.Handler {
+	api := api{store: store, find: find, connections: catalog}
 	mux := http.NewServeMux()
 	policies := make(map[string]string)
 	route := func(pattern, operation, policy string, handler http.HandlerFunc) {
@@ -49,6 +51,10 @@ func newHandler(store postgres.Store, find func(context.Context, string) ([]proc
 	route("GET /v1/auth/agent-tokens", "list_agent_tokens", policyManage, api.listAgentTokens)
 	route("POST /v1/auth/agent-tokens", "create_agent_token", policyManage, api.createAgentToken)
 	route("DELETE /v1/auth/agent-tokens/{id}", "revoke_agent_token", policyManage, api.revokeAgentToken)
+	route("GET /v1/auth/procedures/{slug}/access", "read_procedure_access", policyManage, api.procedureAccess)
+	route("PUT /v1/auth/procedures/{slug}/access", "set_procedure_protection", policyManage, api.setProtection)
+	route("PUT /v1/auth/procedures/{slug}/access/{version}/{token}", "grant_procedure_access", policyManage, api.changeProcedureGrant)
+	route("DELETE /v1/auth/procedures/{slug}/access/{version}/{token}", "revoke_procedure_access", policyManage, api.changeProcedureGrant)
 	return api.authorize(mux, policies, token, candidateToken, managerToken)
 }
 
@@ -63,7 +69,7 @@ func (a api) search(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	results, err := a.find(r.Context(), query)
+	results, err := a.find(r.Context(), query, agentOwner(r.Context()))
 	if err != nil {
 		internalError(w, "search catalog", err)
 		return
@@ -115,7 +121,7 @@ func (a api) publishCandidateSource(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &edit) {
 		return
 	}
-	version, err := a.store.Export(r.Context(), slug, id)
+	version, err := a.store.Export(r.Context(), slug, id, agentOwner(r.Context()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		respondError(w, http.StatusNotFound, "parent version not found for this procedure")
 		return
@@ -142,13 +148,14 @@ func (a api) publishVersion(w http.ResponseWriter, r *http.Request, slug string,
 	}
 	var version procedure.Version
 	var created bool
+	managed := agentOwner(r.Context()) != nil
 	if p.ParentVersionID == nil {
-		version, created, err = a.store.PublishFirst(r.Context(), slug, digest, p.Package)
+		version, created, err = a.store.PublishFirst(r.Context(), slug, digest, p.Package, managed)
 	} else {
-		version, created, err = a.store.PublishCandidate(r.Context(), slug, *p.ParentVersionID, digest, p.Package)
+		version, created, err = a.store.PublishCandidate(r.Context(), slug, *p.ParentVersionID, digest, p.Package, managed)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		respondError(w, http.StatusNotFound, "parent version not found for this procedure")
+		respondError(w, http.StatusNotFound, "procedure or parent version not found")
 		return
 	}
 	if errors.Is(err, postgres.ErrAlreadyPublished) {
@@ -185,7 +192,7 @@ func (a api) activate(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "version_id and expected_version_id must be UUIDs")
 		return
 	}
-	version, err := a.store.Activate(r.Context(), slug, activation)
+	version, err := a.store.Activate(r.Context(), slug, activation, agentOwner(r.Context()) != nil)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		respondError(w, http.StatusNotFound, "target version not found for this procedure")
@@ -211,7 +218,7 @@ func (a api) export(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	exported, err := a.store.Export(r.Context(), slug, id)
+	exported, err := a.store.Export(r.Context(), slug, id, agentOwner(r.Context()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		respondError(w, http.StatusNotFound, "procedure version not found")
 		return

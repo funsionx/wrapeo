@@ -85,7 +85,7 @@ type Store struct {
 	DB *pgxpool.Pool
 }
 
-func (s Store) PublishFirst(ctx context.Context, slug, digest string, p procedure.Package) (procedure.Version, bool, error) {
+func (s Store) PublishFirst(ctx context.Context, slug, digest string, p procedure.Package, managed bool) (procedure.Version, bool, error) {
 	var version procedure.Version
 	var created bool
 	err := pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
@@ -97,10 +97,15 @@ func (s Store) PublishFirst(ctx context.Context, slug, digest string, p procedur
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The unique slug makes a competing insert wait. This statement sees the committed version.
 			err = tx.QueryRow(ctx, `
-				SELECT v.id, v.content_digest FROM procedure_versions v
-				JOIN procedures p ON p.id = v.procedure_id
-				WHERE p.slug = $1 AND v.parent_version_id IS NULL
-				  AND v.content_digest = $2 AND v.manifest = $3::jsonb`, slug, digest, p.Manifest).
+				SELECT id FROM procedures WHERE slug = $1 AND (NOT protected OR NOT $2)
+				FOR SHARE`, slug, managed).Scan(&procedureID)
+			if err != nil {
+				return err
+			}
+			err = tx.QueryRow(ctx, `
+				SELECT id, content_digest FROM procedure_versions
+				WHERE procedure_id = $1 AND parent_version_id IS NULL
+				  AND content_digest = $2 AND manifest = $3::jsonb`, procedureID, digest, p.Manifest).
 				Scan(&version.VersionID, &version.ContentDigest)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrAlreadyPublished
@@ -121,12 +126,13 @@ func (s Store) PublishFirst(ctx context.Context, slug, digest string, p procedur
 }
 
 // Export resolves an invalid (SQL NULL) UUID to the active version.
-func (s Store) Export(ctx context.Context, slug string, id pgtype.UUID) (procedure.Export, error) {
+func (s Store) Export(ctx context.Context, slug string, id pgtype.UUID, agent *string) (procedure.Export, error) {
 	var exported procedure.Export
 	err := s.DB.QueryRow(ctx, `
 		SELECT v.id, v.content_digest, v.manifest, v.source
 		FROM procedures p JOIN procedure_versions v ON v.procedure_id = p.id
-		WHERE p.slug = $1 AND v.id = COALESCE($2::uuid, p.active_version_id)`, slug, id).
+		WHERE p.slug = $1 AND v.id = COALESCE($2::uuid, p.active_version_id)
+		  AND wrapeo_can_read_version_v1(p.protected, v.id, $3)`, slug, id, agent).
 		Scan(&exported.VersionID, &exported.ContentDigest, &exported.Manifest, &exported.Source)
 	if err != nil {
 		return exported, err

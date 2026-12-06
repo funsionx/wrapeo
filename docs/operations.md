@@ -39,7 +39,7 @@ Set `COMPOSE_PROJECT_NAME` to run a separate local stack. Choose distinct `WRAPE
 
 - `WRAPEO_TOKEN` configures the installation credential on Core. On the CLI, the same variable can hold an individual agent token. Put Core behind an HTTPS endpoint for remote access.
 - `WRAPEO_CANDIDATE_TOKEN` is an optional separate credential for the Analytics server. It can publish source edits as candidates. [Publication setup](../deploy/company/README.md#enable-candidate-publication)
-- `WRAPEO_AGENT_ADMIN_TOKEN` is an optional server credential used by Analytics to issue, list and revoke agent tokens in Core. `WRAPEO_ANALYTICS_TOKEN_ADMINS` lists the Analytics accounts allowed to manage them. [Agent token setup](../deploy/company/README.md#enable-agent-tokens)
+- `WRAPEO_AGENT_ADMIN_TOKEN` is an optional server credential used by Analytics to manage agent tokens and procedure access in Core. `WRAPEO_ANALYTICS_TOKEN_ADMINS` lists the Analytics accounts allowed to manage them. [Agent token setup](../deploy/company/README.md#enable-agent-tokens)
 - `WRAPEO_POSTGRES_PASSWORD` sets the PostgreSQL password in Compose. Reuse it when restarting an existing database volume.
 - `WRAPEO_PORT` sets the host port for Compose and defaults to `8080`. Set `WRAPEO_URL` for the CLI, which defaults to `http://127.0.0.1:8080`.
 - `WRAPEO_LISTEN_ADDR` sets the address for standalone Core and defaults to `127.0.0.1:8080`. Compose listens on `0.0.0.0:8080` inside the container and publishes the host port on loopback.
@@ -63,7 +63,35 @@ For CI, setting both `WRAPEO_URL` and `WRAPEO_TOKEN` connects directly without a
 | `versions:publish` | Publish new procedures and candidate versions. The first version of a new procedure becomes active immediately. |
 | `versions:activate` | Switch the active version of an existing procedure. |
 
-Catalog, publication and activation permissions apply to the whole Core installation. Runs belong to the token that registered them. A replacement token starts with its own journal access. Administrators can still inspect prior runs in Analytics.
+Scope permissions apply across unprotected procedures. Runs belong to the token that registered them. A replacement token starts with its own journal access. Administrators can inspect prior runs in Analytics.
+
+### Protect a procedure
+
+1. In Analytics, sign in with an account listed in `WRAPEO_ANALYTICS_TOKEN_ADMINS`.
+2. Open **Procedures**, choose the procedure, and enable protection in its access settings. An outlined lock identifies it in the catalog.
+3. Grant an eligible agent token access to the exact version you want it to use. The CLI needs `catalog:read` to find and download the package and `runs:execute` to run it. To run an approved older version explicitly, pass `--version VERSION_ID`.
+
+Search only shows the active version when the caller can access it. Activating a new version requires a new grant for agents who should use it. Revoking a grant blocks future downloads and access to the journal for that version. A locally downloaded copy remains on the client. Turning protection off makes the procedure available under the ordinary token scopes and clears its grants.
+
+Installation operators can publish and activate protected versions. Analytics users authorized to edit source can publish a candidate using the dedicated editor credential. New procedures start unprotected. For sensitive source, publish a harmless initial version, enable protection, then publish the sensitive version as a candidate. In hybrid mode protected procedures use lexical matching and Core skips them for background embedding. If an embedding request is already in progress, retry enabling protection after it finishes. Embeddings already sent to a provider before protection may still be retained by that provider. Hybrid search can send free-text queries to the configured provider.
+
+### Run a procedure with an API credential
+
+A protected `core-http-v1` procedure declares a connection name in its manifest. Core performs an authenticated GET to the single endpoint configured for that version. It reads the token from a server-side file and returns only the configured fields from the response. The CLI uses the ordinary `run` command, and Analytics manages access through the procedure's existing version grants.
+
+For a complete local walkthrough with a test API and generated credentials, follow the [account summary CLI example](../examples/account-summary/README.md).
+
+1. Publish the [account summary example](../examples/account-summary) and keep the returned `version_id`. The package contains a connection name and schemas. Its required `main.mjs` file documents the operation.
+2. Enable **Protection** in Analytics and grant the chosen agent token access to that version. Give the token `catalog:read` and `runs:execute`.
+3. Configure the endpoint and bearer token file on Core following the [company setup](../deploy/company/README.md#configure-a-procedure-connection). Run the procedure with the granted agent token.
+
+```sh
+wrapeo run account-summary --input '{"month":"2026-11"}'
+```
+
+The pilot accepts named scalar query parameters and projects named scalar fields from a JSON response. A connection is bound to the exact version ID and manifest connection name. An operator must configure a new version before it can call the provider. A granted agent token is required to start a Core HTTP run. Disabling protection blocks new calls and keeps previous Core HTTP journal entries restricted to their existing grants, which are cleared when protection is removed. Revocation blocks new runs and journal access. Requests already in flight can finish.
+
+Core dispatches the operation once per run ID at the application level. A replay returns the saved record. If Core stops before completing the record, an unfinished run eventually shows as `unknown`.
 
 ## CLI help and hints
 
@@ -81,6 +109,7 @@ An empty search still returns `[]`. Common recoverable errors include a single h
 
 ## Troubleshoot a run
 
+- `--input` accepts a file path or a JSON value. In a shell, quote inline JSON as one argument, for example `--input '{"days":3}'`. An existing file takes precedence if its name also parses as JSON.
 - `wrapeo inspect RUN_ID` shows the pinned version, input, and result or error.
 - `wrapeo run` prints JSON to stdout. A run marked `failed` or `unknown` also writes a diagnostic to stderr and exits with a nonzero code.
 - If acknowledgement fails after three delivery attempts, the CLI prints a receipt containing only the `run_id`. Use `inspect` to check whether Core received the registration or result.
