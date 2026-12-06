@@ -61,6 +61,11 @@ test('checks all three versioned views and reuses the bounded read pool', async 
   expect(health).toMatch(
     /analytics_procedures_v1.*analytics_versions_v1.*analytics_runs_v1\s+r LIMIT 0/s,
   )
+  expect(health).toContain('v.manifest, v.source')
+  expect(health).toContain('r.input, r.output, r.error')
+  expect(health).toContain(
+    'p.active_version_id, p.protected, p.protection_enabled',
+  )
   expect(overview).toMatch(/attention_24h.*FROM analytics_runs_v1/s)
   expect(recent).toMatch(
     /ORDER BY COALESCE\(queued_at, started_at\) DESC, id DESC LIMIT 8/,
@@ -114,7 +119,7 @@ test('requires a matching procedure before reading its version history', async (
   })
   expect(database.query).toHaveBeenNthCalledWith(
     2,
-    expect.stringContaining('analytics_procedures_v1 WHERE id = $1'),
+    expect.stringContaining('analytics_procedures_v1 p WHERE id = $1'),
     [id],
   )
   expect(database.query).toHaveBeenLastCalledWith(

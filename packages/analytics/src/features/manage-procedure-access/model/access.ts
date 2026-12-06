@@ -1,10 +1,15 @@
 import { recordId } from '@/entities/catalog'
 
 export type GrantTarget = { versionId: string; tokenId: string }
+export type ProtectionMutation =
+  | { protected: true }
+  | { protected: false; expected_revision: number }
 export type AccessGrant = GrantTarget & { agentName: string }
 export type ProcedureAccess = {
   protected: boolean
   protectionEnabled?: boolean
+  revision?: number
+  nextCursor?: string
   grants: AccessGrant[]
 }
 export type AccessError =
@@ -27,11 +32,35 @@ export function protection(value: unknown) {
   return typeof state === 'boolean' ? { protected: state } : null
 }
 
-export function accessMutation(method: string, value: unknown) {
+function revisionNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+export function grantCursor(value: unknown) {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 2048 &&
+    !/\p{Cc}/u.test(value)
+    ? value
+    : null
+}
+
+export function accessMutation(
+  method: string,
+  value: unknown,
+): ProtectionMutation | GrantTarget | null {
   const body = object(value)
   if (!body) return null
   const keys = Object.keys(body)
-  if (method === 'PUT' && keys.length === 1) return protection(body)
+  if (method === 'PUT' && body.protected === true && keys.length === 1)
+    return { protected: true }
+  if (
+    method === 'PUT' &&
+    body.protected === false &&
+    keys.length === 2 &&
+    revisionNumber(body.expected_revision)
+  )
+    return { protected: false, expected_revision: body.expected_revision }
   if ((method !== 'PUT' && method !== 'DELETE') || keys.length !== 2)
     return null
   const versionId = recordId(body.versionId)
@@ -55,9 +84,16 @@ export function parseProcedureAccess(value: unknown): ProcedureAccess | null {
     grants.push({ tokenId, versionId, agentName: row.agent_name })
   }
   const protectionEnabled = body.protection_enabled
+  const revision = body.revision
+  const nextCursor = grantCursor(body.next_cursor)
+  if (revision !== undefined && !revisionNumber(revision)) return null
+  if (body.next_cursor !== undefined && (!nextCursor || revision === undefined))
+    return null
   return {
     ...state,
     ...(typeof protectionEnabled === 'boolean' ? { protectionEnabled } : {}),
+    ...(revision !== undefined ? { revision } : {}),
+    ...(nextCursor ? { nextCursor } : {}),
     grants,
   }
 }

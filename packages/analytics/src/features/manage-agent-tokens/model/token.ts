@@ -139,3 +139,12 @@ export function revokedToken(input: unknown): RevokedAgentToken | null {
   const revoked_at = timestamp(body?.revoked_at)
   return id && revoked_at ? { id, revoked_at } : null
 }
+
+export function clearedTokens(value: unknown) {
+  const removed = object(value)?.removed
+  return typeof removed === 'number' &&
+    Number.isSafeInteger(removed) &&
+    removed >= 0
+    ? { removed }
+    : null
+}

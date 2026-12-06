@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -10,17 +14,58 @@ import (
 	"wrapeo/packages/core/internal/postgres"
 )
 
+const grantPageSize = 50
+
 func (a api) procedureAccess(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if !procedure.ValidSlug(slug) {
 		respondError(w, http.StatusBadRequest, "invalid procedure slug")
 		return
 	}
-	access, err := a.store.ProcedureAccess(r.Context(), slug)
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	var cursor *postgres.GrantCursor
+	if raw := params.Get("cursor"); len(params["cursor"]) == 1 {
+		cursor = parseGrantCursor(slug, raw)
+	}
+	if err != nil || len(params) != 0 && (len(params) != 1 || cursor == nil) {
+		respondError(w, http.StatusBadRequest, "expected an optional grant cursor for this procedure")
+		return
+	}
+	access, err := a.store.ProcedureAccess(r.Context(), slug, cursor, grantPageSize+1)
 	if reportAccessError(w, "read procedure access", err) {
 		return
 	}
-	respond(w, http.StatusOK, access)
+	page := struct {
+		postgres.ProcedureAccess
+		NextCursor string `json:"next_cursor,omitempty"`
+	}{ProcedureAccess: access}
+	if len(access.Grants) > grantPageSize {
+		page.Grants = access.Grants[:grantPageSize]
+		last := page.Grants[grantPageSize-1]
+		page.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{
+			slug, last.VersionID, last.AgentTokenID, strconv.FormatInt(access.Revision, 10),
+		}, "/")))
+	}
+	respond(w, http.StatusOK, page)
+}
+
+func parseGrantCursor(slug, raw string) *postgres.GrantCursor {
+	if len(raw) > 256 {
+		return nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil
+	}
+	parts := strings.Split(string(decoded), "/")
+	if len(parts) != 4 || parts[0] != slug || !procedure.ValidVersionID(parts[1]) || !procedure.ValidVersionID(parts[2]) {
+		return nil
+	}
+	revision, err := strconv.ParseInt(parts[3], 10, 64)
+	if err != nil || revision < 0 {
+		return nil
+	}
+	return &postgres.GrantCursor{VersionID: parts[1], AgentID: parts[2], Revision: revision}
 }
 
 func (a api) setProtection(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +75,8 @@ func (a api) setProtection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Protected *bool `json:"protected"`
+		Protected        *bool  `json:"protected"`
+		ExpectedRevision *int64 `json:"expected_revision,omitempty"`
 	}
 	if !decodeRequestLimit(w, r, &request, 4096, "request exceeds 4 KiB") {
 		return
@@ -39,10 +85,14 @@ func (a api) setProtection(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "protected must be a boolean")
 		return
 	}
-	if reportAccessError(w, "update procedure protection", a.store.SetProcedureProtection(r.Context(), slug, *request.Protected)) {
+	if (!*request.Protected && request.ExpectedRevision == nil) || (request.ExpectedRevision != nil && *request.ExpectedRevision < 0) {
+		respondError(w, http.StatusBadRequest, "a nonnegative expected_revision is required to make a procedure public")
 		return
 	}
-	respond(w, http.StatusOK, request)
+	if reportAccessError(w, "update procedure protection", a.store.SetProcedureProtection(r.Context(), slug, *request.Protected, request.ExpectedRevision)) {
+		return
+	}
+	respond(w, http.StatusOK, map[string]bool{"protected": *request.Protected})
 }
 
 func (a api) changeProcedureGrant(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +118,7 @@ func reportAccessError(w http.ResponseWriter, operation string, err error) bool 
 		return false
 	case errors.Is(err, pgx.ErrNoRows):
 		respondError(w, http.StatusNotFound, "procedure, version or eligible agent token not found")
-	case errors.Is(err, postgres.ErrProcedurePublic), errors.Is(err, postgres.ErrEmbeddingInProgress):
+	case errors.Is(err, postgres.ErrProcedurePublic), errors.Is(err, postgres.ErrEmbeddingInProgress), errors.Is(err, postgres.ErrAccessChanged):
 		respondError(w, http.StatusConflict, err.Error())
 	default:
 		internalError(w, operation, err)

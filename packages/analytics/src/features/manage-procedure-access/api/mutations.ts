@@ -1,4 +1,8 @@
-import type { AccessError, GrantTarget } from '../model/access'
+import type {
+  AccessError,
+  GrantTarget,
+  ProtectionMutation,
+} from '../model/access'
 
 const messages: Record<AccessError, string> = {
   forbidden: 'Your Analytics session cannot manage procedure access.',
@@ -14,7 +18,7 @@ const messages: Record<AccessError, string> = {
 export async function updateAccess(
   id: string,
   method: 'PUT' | 'DELETE',
-  body: { protected: boolean } | GrantTarget,
+  body: ProtectionMutation | GrantTarget,
 ) {
   try {
     const response = await fetch(`/procedures/${encodeURIComponent(id)}`, {
@@ -31,10 +35,38 @@ export async function updateAccess(
       typeof result?.error === 'string' &&
       Object.hasOwn(messages, result.error)
     ) {
-      return messages[result.error as AccessError]
+      const code = result.error as AccessError
+      return { code, message: messages[code] }
     }
   } catch {
     // Surface a safe message if the network or response is unusable.
   }
-  return messages.unavailable
+  return { code: 'unavailable' as const, message: messages.unavailable }
+}
+
+export async function removeProcedure(id: string) {
+  try {
+    const response = await fetch(`/api/procedures/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+    })
+    if (response.status === 204) return null
+    if (
+      response.status === 403 ||
+      response.status === 404 ||
+      response.status === 429
+    )
+      return messages[
+        response.status === 403
+          ? 'forbidden'
+          : response.status === 404
+            ? 'missing'
+            : 'limited'
+      ]
+  } catch {
+    // Surface the same error when Core cannot confirm the action.
+  }
+  return 'Could not confirm deletion. Refresh the procedure list before trying again.'
 }

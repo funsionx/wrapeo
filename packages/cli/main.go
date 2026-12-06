@@ -25,14 +25,26 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	args, wantHint := takeHintFlag(args)
+	wantHint := len(args) > 0 && args[0] == "--hint"
+	if wantHint {
+		args = args[1:]
+	}
+	var runArgs *runArguments
+	if len(args) > 0 && args[0] == "run" {
+		runArgs = parseRunArguments(args[1:], wantHint)
+		if runArgs != nil {
+			wantHint = runArgs.hint
+		}
+	} else if !wantHint {
+		args, wantHint = takeTrailingHintFlag(args)
+	}
 	if topic, ok := helpTopic(args); ok {
 		return printHelp(topic)
 	}
 	if len(args) > 0 && args[0] == "auth" {
 		return runAuth(ctx, args[1:])
 	}
-	if !validCommand(args) {
+	if runArgs == nil && !validCommand(args) {
 		return usageError(args)
 	}
 	client, err := newClient()
@@ -57,18 +69,15 @@ func run(ctx context.Context, args []string) error {
 	case "activate":
 		result, err = activate(ctx, client, args[1], procedure.Activation{VersionID: args[2], ExpectedVersionID: args[4]})
 	case "run":
-		input, version := args[3], "active"
-		if len(args) == 6 {
-			input, version = args[3], args[5]
-			if args[2] == "--version" {
-				input, version = version, input
-			}
+		version := "active"
+		if runArgs.version != nil {
+			version = *runArgs.version
 			if !procedure.ValidVersionID(version) {
 				return fmt.Errorf("version ID must be a UUID")
 			}
 		}
 		var record runlog.Record
-		record, err = executeRun(ctx, client, args[1], input, version)
+		record, err = executeRun(ctx, client, runArgs.slug, runArgs.input, version)
 		result = record
 		var unconfirmed *unconfirmedRunError
 		if errors.As(err, &unconfirmed) {
@@ -102,14 +111,11 @@ func validCommand(args []string) bool {
 	if len(args) >= 2 && args[0] == "runs" {
 		return true
 	}
-	if len(args) == 6 && args[0] == "run" {
-		return (args[2] == "--input" && args[4] == "--version") || (args[2] == "--version" && args[4] == "--input")
-	}
 	if len(args) == 5 {
 		return args[0] == "activate" && args[3] == "--expect"
 	}
 	if len(args) == 4 {
-		return (args[0] == "run" && args[2] == "--input") || (args[0] == "publish" && args[2] == "--parent")
+		return args[0] == "publish" && args[2] == "--parent"
 	}
 	if len(args) == 3 {
 		return args[0] == "find" && args[1] != "--json" && args[2] == "--json"

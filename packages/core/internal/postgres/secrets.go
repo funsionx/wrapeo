@@ -118,7 +118,7 @@ func (s Store) ApproveSecretVersion(ctx context.Context, slug, version string) e
 	tag, err := s.DB.Exec(ctx, `
   INSERT INTO procedure_secret_approvals(version_id)
   SELECT v.id FROM procedure_versions v JOIN procedures p ON p.id=v.procedure_id
-  WHERE p.slug=$1 AND v.id=$2 AND v.uses_credentials
+  WHERE p.slug=$1 AND p.deleted_at IS NULL AND v.id=$2 AND v.uses_credentials
   ON CONFLICT (version_id) DO UPDATE SET approved_at=procedure_secret_approvals.approved_at`, slug, version)
 	if err == nil && tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows

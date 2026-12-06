@@ -75,6 +75,12 @@ Search only shows the active version when the caller can access it. Activating a
 
 Installation operators can publish and activate protected versions. Analytics users authorized to edit source can publish a candidate using the dedicated editor credential. New procedures start unprotected. For sensitive source, publish a harmless initial version, enable protection, then publish the sensitive version as a candidate. In hybrid mode protected procedures use lexical matching and Core skips them for background embedding. If an embedding request is already in progress, retry enabling protection after it finishes. Embeddings already sent to a provider before protection may still be retained by that provider. Hybrid search can send free-text queries to the configured provider.
 
+### Remove a procedure or clear revoked tokens
+
+Use the trash icon on a procedure card and confirm the removal. The procedure leaves the catalog and its stored credentials are deleted. Historical runs remain available in Analytics, and the slug stays reserved.
+
+In **Agent tokens**, use **Clear revoked tokens** to remove revoked entries from the list. Their previous run ownership remains in the journal.
+
 ### Run a procedure with an API credential
 
 1. Publish a manifest that declares an operation and a named reference such as `$SOME_TOKEN`. Open the procedure in Analytics. Approve its destination, accepted parameters, and returned fields, then grant the agent token access to the version.

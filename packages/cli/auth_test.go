@@ -182,3 +182,100 @@ func TestLoginRejectsUnsafeInputBeforeRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthRecoversCorruptProfile(t *testing.T) {
+	const secret = "wea_recovery_token"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/auth/whoami" || r.Header.Get("Authorization") != "Bearer "+secret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"kind":"agent","id":"123","name":"runner","scopes":["runs:write"],"expires_at":"2030-01-01T00:00:00Z"}`)
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		name, corruption string
+	}{
+		{"truncated JSON", `{"source":`},
+		{"invalid profile fields", fmt.Sprintf(`{"url":%q,"source":"keychain","key":"unverified-account","fingerprint":"unexpected"}`, server.URL)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keyring.MockInit()
+			store := authStore{path: filepath.Join(t.TempDir(), "auth.json")}
+			writeCorrupt := func() {
+				t.Helper()
+				if err := os.WriteFile(store.path, []byte(tc.corruption), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unverified := authProfile{URL: server.URL, Key: "unverified-account"}
+			if err := keyring.Set(keyringService, unverified.account(), "unverified-token"); err != nil {
+				t.Fatal(err)
+			}
+			writeCorrupt()
+			if _, err := store.credentials("", ""); err == nil {
+				t.Fatal("credentials accepted a corrupt profile")
+			}
+			if conn, err := store.credentials(server.URL, "install-token"); err != nil || conn.token != "install-token" {
+				t.Fatalf("explicit installation credentials failed: %v", err)
+			}
+			if _, err := store.login(t.Context(), server.URL, "rejected-token", false, nil, nil); err == nil {
+				t.Fatal("unverified login succeeded")
+			}
+			if data, err := os.ReadFile(store.path); err != nil || string(data) != tc.corruption {
+				t.Fatalf("unverified login changed the corrupt profile: %v", err)
+			}
+			status, err := store.login(t.Context(), server.URL, "", true, strings.NewReader(secret), nil)
+			if err != nil || !status.LoggedIn || status.Source != sourceKeychain {
+				t.Fatalf("keychain login did not replace corrupt profile: %+v (%v)", status, err)
+			}
+			profile, err := store.load()
+			if err != nil || profile.Source != sourceKeychain {
+				t.Fatalf("could not load replacement profile: %+v (%v)", profile, err)
+			}
+			status, err = store.login(t.Context(), server.URL, secret, false, nil, nil)
+			if err != nil || status.Source != sourceEnv {
+				t.Fatalf("environment login did not replace saved keychain profile: %+v (%v)", status, err)
+			}
+			if _, err := keyring.Get(keyringService, profile.account()); !errors.Is(err, keyring.ErrNotFound) {
+				t.Fatalf("successful replacement kept the old credential: %v", err)
+			}
+			writeCorrupt()
+			if status, err := store.login(t.Context(), server.URL, secret, false, nil, nil); err != nil || status.Source != sourceEnv {
+				t.Fatalf("environment login did not replace corrupt profile: %+v (%v)", status, err)
+			}
+			writeCorrupt()
+			if err := store.logout(t.Context()); err != nil {
+				t.Fatalf("logout did not remove the corrupt profile: %v", err)
+			}
+			if _, err := os.Stat(store.path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("corrupt profile still exists: %v", err)
+			}
+			if token, err := keyring.Get(keyringService, unverified.account()); err != nil || token != "unverified-token" {
+				t.Fatalf("recovery touched an unverified keychain account: %v", err)
+			}
+		})
+	}
+}
+
+func TestAuthProfileFilesystemErrorsAreNotCorruption(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"kind":"installation"}`)
+	}))
+	defer server.Close()
+	store := authStore{path: filepath.Join(t.TempDir(), "auth.json")}
+	if err := os.Mkdir(store.path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.login(t.Context(), server.URL, "test-token", false, nil, nil); err == nil ||
+		err.Error() != "unable to read the Wrapeo auth profile" {
+		t.Fatalf("login did not report the read failure: %v", err)
+	}
+	if err := store.logout(t.Context()); err == nil || err.Error() != "unable to read the Wrapeo auth profile" {
+		t.Fatalf("logout did not report the read failure: %v", err)
+	}
+	if info, err := os.Stat(store.path); err != nil || !info.IsDir() {
+		t.Fatalf("auth profile directory was removed or changed: %v", err)
+	}
+}

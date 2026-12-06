@@ -20,6 +20,7 @@ vi.mock('./api/catalog', () => ({
   loadActivity: vi.fn(),
   loadProcedures: vi.fn(),
   loadVersions: vi.fn(),
+  loadProcedureGrants: vi.fn(),
   loadVersion: vi.fn(),
   loadRuns: vi.fn(),
   loadRun: vi.fn(),
@@ -245,6 +246,7 @@ test('renders procedure history and both empty history states', async () => {
     data: { id: procedureId, page: 2 },
   })
   expect(html).toContain('Version history')
+  expect(html).not.toContain('Delete procedure')
   expect(html).toContain(`/versions/${versionId}`)
   expect(html).toContain('Inactive')
   expect(html).toContain('page=3')
@@ -385,6 +387,9 @@ test('renders authorized token administration with least-privilege defaults and 
   const html = await render('/agent-tokens')
   expect(html).toContain('href="/agent-tokens"')
   expect(html).toContain('Create a token')
+  expect(html).toMatch(
+    /<header[^>]*>\s*<h2 id="listed-tokens">Issued tokens<\/h2>.*Clear revoked tokens<\/button>.*<\/header>/s,
+  )
   expect(html).toContain(
     'type="number" min="1" max="90" step="1" required="" name="ttl_days" value="7"',
   )
@@ -492,6 +497,8 @@ test('renders exact-version approval metadata next to the procedure without expo
   })
   const html = await render(`/procedures/${procedureId}`)
   expect(html).toContain('Procedure secrets')
+  expect(html).toContain('Delete procedure')
+  expect(html).toContain('delete its saved secrets')
   expect(html).toContain('Approval required')
   expect(html).toContain('Approve this version')
   expect(html).toContain('https://api.example.test/activity')
@@ -530,4 +537,22 @@ test('explains how to restore access for a setup link created before the grant c
   )
   expect(html).toContain('github-profile')
   expect(html).not.toContain('type="password"')
+})
+
+test('shows a labeled delete control on catalog cards only for token administrators', async () => {
+  vi.mocked(catalog.loadProcedures).mockResolvedValue({
+    rows: [{ ...procedure, description: 'Read weather' }],
+    hasMore: false,
+  })
+  expect(await render('/procedures')).not.toContain(
+    'aria-label="Delete weather-outlook"',
+  )
+  vi.mocked(session).mockResolvedValue({
+    username: 'operator',
+    canManageAgentTokens: true,
+  })
+  const html = await render('/procedures')
+  expect(html).toContain('aria-label="Delete weather-outlook"')
+  expect(html).toContain('<dialog')
+  expect(html).toContain('delete its saved secrets')
 })

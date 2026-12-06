@@ -1,13 +1,14 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react'
 import type {
   Procedure as ProcedureRecord,
   VersionSummary,
 } from '@/entities/catalog'
 import { Status } from '@/entities/catalog/ui'
-import type {
-  AccessResult,
-  ProcedureAccess as AccessState,
+import {
+  type AccessResult,
+  type ProcedureAccess as AccessState,
+  ArchiveProcedure,
 } from '@/features/manage-procedure-access'
 import {
   ProcedureSecretReview,
@@ -26,7 +27,11 @@ import {
   sectionHeading,
 } from '@/shared/ui/styles'
 import { Timestamp } from '@/shared/ui/Timestamp'
-import { type LoadTokens, ProcedureAccess } from './ProcedureAccess'
+import {
+  type LoadGrants,
+  type LoadTokens,
+  ProcedureAccess,
+} from './ProcedureAccess'
 
 export function ProcedurePage({
   page,
@@ -37,6 +42,8 @@ export function ProcedurePage({
   access,
   secrets,
   loadTokens,
+  loadGrants,
+  canDelete,
 }: {
   page: number
   params: { procedureId: string }
@@ -46,12 +53,26 @@ export function ProcedurePage({
   access?: AccessResult<AccessState | null>
   secrets?: SecretResult<ProcedureSecrets>
   loadTokens: LoadTokens
+  loadGrants: LoadGrants
+  canDelete: boolean
 }) {
+  const router = useRouter()
   return (
     <>
       <PageHeading
         title={procedure.slug}
         path={<Link to="/procedures">Procedures</Link>}
+        action={
+          canDelete && (
+            <ArchiveProcedure
+              id={procedure.id}
+              slug={procedure.slug}
+              onArchived={() =>
+                router.navigate({ to: '/procedures', replace: true })
+              }
+            />
+          )
+        }
       >
         Publication history and active version.
       </PageHeading>
@@ -83,6 +104,7 @@ export function ProcedurePage({
         rows={rows}
         result={access}
         loadTokens={loadTokens}
+        loadGrants={loadGrants}
       />
       {secrets && (
         <ProcedureSecretReview slug={procedure.slug} result={secrets} />

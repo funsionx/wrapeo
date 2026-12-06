@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +70,61 @@ func testFixture() job {
 	}
 }
 
+func TestBootstrapJSONOutput(t *testing.T) {
+	version, err := exec.Command("node", "--version").Output()
+	if err != nil || !strings.HasPrefix(string(version), "v26.") {
+		t.Skip("Node.js 26 is needed for the execution test")
+	}
+	dir := t.TempDir()
+	hook := filepath.Join(dir, "resolve-fixture.mjs")
+	// Use a temporary procedure without the OCI mount used in production.
+	if err := os.WriteFile(hook, []byte(`
+		import {registerHooks} from 'node:module';
+		const fixture = new URL('./main.mjs', import.meta.url).href;
+		registerHooks({
+			resolve(specifier, context, resolve) {
+				return resolve(specifier === 'file:///package/main.mjs' ? fixture : specifier, context);
+			}
+		});
+	`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, expression, output string
+	}{
+		{name: "NaN", expression: "NaN"},
+		{name: "nested infinity", expression: "({value: [Infinity]})"},
+		{name: "undefined field", expression: "({value: undefined})"},
+		{name: "undefined element", expression: "[undefined]"},
+		{name: "set entries", expression: "new Set([5])"},
+		{name: "invalid JSON projection", expression: "({toJSON() { return -Infinity }})"},
+		{name: "null", expression: "null", output: "null"},
+		{name: "valid JSON", expression: "({value: [null, 1, 'ok', false]})", output: `{"value":[null,1,"ok",false]}`},
+		{name: "date projection", expression: "new Date(0)", output: `"1970-01-01T00:00:00.000Z"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "export function run() { return " + tc.expression + " }"
+			if err := os.WriteFile(filepath.Join(dir, "main.mjs"), []byte(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "node", "--import", hook, "--input-type=module", "-e", bootstrap)
+			cmd.Stdin = strings.NewReader("{\"input\":null}\n")
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("bootstrap failed: %v", err)
+			}
+			result := exchange(t.Context(), io.Discard, bytes.NewReader(out), json.RawMessage("null"), nil)
+			if tc.output != "" {
+				if result.Status != runlog.Succeeded || string(result.Output) != tc.output {
+					t.Fatalf("result = %+v, want output %s", result, tc.output)
+				}
+			} else if result.Status != runlog.Failed || result.Error == nil || result.Error.Code != "invalid_output" || len(result.Output) != 0 {
+				t.Fatalf("result = %+v, want failed invalid_output without output", result)
+			}
+		})
+	}
+}
+
 func TestRunscIntegration(t *testing.T) {
 	if os.Getenv("WRAPEO_RUNNER_TEST_RUNSC") != "1" {
 		t.Skip("runs inside the bundled Runner image")
@@ -102,6 +160,11 @@ func TestRunscIntegration(t *testing.T) {
 	const want = `{"input":null,"operation":[1,2],"weather":{"temperature":26}}`
 	if result.Status != runlog.Succeeded || string(result.Output) != want {
 		t.Fatalf("execution returned %s %s (%+v), want %s", result.Status, result.Output, result.Error, want)
+	}
+	fixture.Source = `export function run() { return {ignored: undefined, altered: [NaN, Infinity]} }`
+	result = engine.execute(ctx, fixture, nil)
+	if result.Status != runlog.Failed || result.Error == nil || result.Error.Code != "invalid_output" || len(result.Output) != 0 {
+		t.Fatalf("lossy output returned %+v, want failed invalid_output without output", result)
 	}
 	fixture.Source = `export function run() { while (true) {} }`
 	running, stop := context.WithTimeout(ctx, 500*time.Millisecond)

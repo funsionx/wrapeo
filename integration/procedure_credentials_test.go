@@ -236,6 +236,13 @@ func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 		t.Fatalf("eligible claim was not recovered: %+v", again)
 	}
 	requireResponse(t, http.MethodPost, runner+"/"+claimedOnlyID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, claimedOnly.Attempt), http.StatusConflict)
+	requireResponse(t, http.MethodDelete, core+"/v1/admin/procedures/server-hello", manager, nil, http.StatusNoContent)
+	requireResponse(t, http.MethodPost, runner+"/"+claimedOnlyID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, again.Attempt), http.StatusForbidden)
+	requireResponse(t, http.MethodDelete, core+"/v1/admin/procedures/account-summary", manager, nil, http.StatusNoContent)
+	var secretsLeft int
+	if err := db.QueryRow(context.Background(), "SELECT count(*) FROM procedure_secrets").Scan(&secretsLeft); err != nil || secretsLeft != 0 {
+		t.Fatalf("deleted procedure retained credentials, count=%d (%v)", secretsLeft, err)
+	}
 
 	requireResponse(t, http.MethodGet, core+"/v1/procedures/legacy-account/versions/active", token, nil, http.StatusOK)
 	oldCore := decode[runlog.Record](t, requireResponse(t, http.MethodGet, core+"/v1/runs/27da6160-17e0-425e-ae62-a75758a46789", token, nil, http.StatusOK))

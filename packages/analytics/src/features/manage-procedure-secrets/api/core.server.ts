@@ -1,12 +1,11 @@
 import type { CoreConnection } from '@/shared/config/core.server'
-import { readBoundedText } from '@/shared/lib/bounded-text.server'
+import { requestCore } from '@/shared/lib/core-request.server'
 import {
   type InvitationTarget,
   parseExchange,
   parseInvitation,
   parseProcedureSecrets,
   type SecretError,
-  type SecretResult,
 } from '../model/secrets'
 
 const adminPrefix = '/v1/admin/'
@@ -29,29 +28,14 @@ async function call<T>(
   status: number,
   parse: (data: unknown) => T | null,
   input?: Record<string, string>,
-): Promise<SecretResult<T>> {
-  try {
-    const response = await fetch(new URL(path, origin), {
-      method,
-      headers: {
-        Accept: 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(input ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: input ? JSON.stringify(input) : undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(8000),
-    })
-    if (response.status !== status) {
-      void response.body?.cancel().catch(() => undefined)
-      return { error: coreErrors[response.status] ?? 'unavailable' }
-    }
-    const raw = await readBoundedText(response.body, 1024 * 1024)
-    const data = raw === null ? null : parse(raw ? JSON.parse(raw) : null)
-    return data === null ? { error: 'unavailable' } : { data }
-  } catch {
-    return { error: 'unavailable' }
-  }
+) {
+  return requestCore({ origin, token }, path, {
+    method,
+    status,
+    parse,
+    errors: coreErrors,
+    body: input,
+  })
 }
 
 function adminPath(slug: string) {

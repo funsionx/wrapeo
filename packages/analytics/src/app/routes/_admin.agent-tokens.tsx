@@ -32,7 +32,6 @@ function AgentTokens() {
   const { cursor, procedure, version } = Route.useSearch()
   return (
     <AgentTokensPage
-      key={`${cursor}/${procedure}/${version}`}
       cursor={cursor}
       procedure={procedure}
       version={version}

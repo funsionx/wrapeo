@@ -33,6 +33,7 @@ vi.mock('@/entities/catalog/index.server', () => ({
   inspectVersion: vi.fn(),
   runs: vi.fn(),
   run: vi.fn(),
+  procedureSlug: vi.fn(),
 }))
 
 const id = 'a0000000-0000-0000-0000-000000000001'
@@ -49,6 +50,7 @@ const calls = [
   () => api.loadVersion({ data: id }),
   () => api.loadRuns({ data: {} }),
   () => api.loadRun({ data: id }),
+  () => api.loadProcedureGrants({ data: { id, cursor: 'opaque-cursor' } }),
 ]
 
 test('requires an admin independently for every catalog RPC', async () => {
@@ -233,6 +235,52 @@ test('reads exact-version grants from Core only for entitled signed-in administr
       secrets: { error: 'missing' },
       access: { error: 'unavailable' },
     })
+  } finally {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('checks administrator authority and forwards opaque grant cursors unchanged', async () => {
+  vi.mocked(requireAdmin).mockReturnValue('operator')
+  const core = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', core)
+  vi.stubEnv('WRAPEO_ANALYTICS_TOKEN_ADMINS', 'manager')
+  vi.stubEnv('WRAPEO_AGENT_ADMIN_TOKEN', 'fixture-private-management-key')
+  vi.stubEnv('WRAPEO_ANALYTICS_CORE_URL', 'http://core:8080')
+  const cursor = 'opaque+/='
+  try {
+    expect(await api.loadProcedureGrants({ data: { id, cursor } })).toEqual({
+      error: 'forbidden',
+    })
+    vi.mocked(requireAdmin).mockReturnValue('manager')
+    expect(await api.loadProcedureGrants({ data: { id, cursor: '' } })).toEqual(
+      { error: 'invalid' },
+    )
+    expect(catalog.procedureSlug).not.toHaveBeenCalled()
+    vi.mocked(catalog.procedureSlug).mockResolvedValue('weather')
+    core.mockResolvedValueOnce(
+      Response.json({
+        protected: true,
+        grants: [],
+        revision: 3,
+        next_cursor: 'next-page',
+      }),
+    )
+    expect(await api.loadProcedureGrants({ data: { id, cursor } })).toEqual({
+      data: {
+        protected: true,
+        grants: [],
+        revision: 3,
+        nextCursor: 'next-page',
+      },
+    })
+    expect(core).toHaveBeenLastCalledWith(
+      new URL(
+        'http://core:8080/v1/auth/procedures/weather/access?cursor=opaque%2B%2F%3D',
+      ),
+      expect.objectContaining({ method: 'GET' }),
+    )
   } finally {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()

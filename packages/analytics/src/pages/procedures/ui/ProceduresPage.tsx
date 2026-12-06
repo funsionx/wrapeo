@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,6 +7,7 @@ import {
   Search,
 } from 'lucide-react'
 import type { ProcedureCard, procedureSearch } from '@/entities/catalog'
+import { ArchiveProcedure } from '@/features/manage-procedure-access'
 import { Empty } from '@/shared/ui/Empty'
 import { PageHeading } from '@/shared/ui/PageHeading'
 import { Pagination } from '@/shared/ui/Pagination'
@@ -22,11 +23,14 @@ export function ProceduresPage({
   search,
   rows,
   hasMore,
+  canDelete,
 }: {
   search: ReturnType<typeof procedureSearch>
   rows: ProcedureCard[]
   hasMore: boolean
+  canDelete: boolean
 }) {
+  const router = useRouter()
   return (
     <>
       <PageHeading title="Procedures">
@@ -70,15 +74,25 @@ export function ProceduresPage({
                     <span className="sr-only">Protected procedure</span>
                   </span>
                 )}
-                <h2 className="mb-2 wrap-anywhere">
-                  <Link
-                    className={rowLink}
-                    to="/procedures/$procedureId"
-                    params={{ procedureId: row.id }}
-                  >
-                    {row.slug} <ArrowUpRight size={14} aria-hidden />
-                  </Link>
-                </h2>
+                <div className="flex items-start justify-between gap-2">
+                  <h2 className="mb-2 min-w-0 wrap-anywhere">
+                    <Link
+                      className={rowLink}
+                      to="/procedures/$procedureId"
+                      params={{ procedureId: row.id }}
+                    >
+                      {row.slug} <ArrowUpRight size={14} aria-hidden />
+                    </Link>
+                  </h2>
+                  {canDelete && (
+                    <ArchiveProcedure
+                      id={row.id}
+                      slug={row.slug}
+                      iconOnly
+                      onArchived={() => router.invalidate()}
+                    />
+                  )}
+                </div>
                 {row.description && (
                   <p className="mb-4 line-clamp-3 text-[.86rem] wrap-anywhere text-muted">
                     {row.description}

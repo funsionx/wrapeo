@@ -8,7 +8,10 @@ import {
 } from '@/entities/catalog'
 import * as catalog from '@/entities/catalog/index.server'
 import { requireAdmin } from '@/features/admin-session/index.server'
-import { readProcedureAccess } from '@/features/manage-procedure-access/index.server'
+import {
+  grantCursor,
+  readProcedureAccess,
+} from '@/features/manage-procedure-access/index.server'
 import { readAdminSecrets } from '@/features/manage-procedure-secrets/index.server'
 import { publisherConnection } from '@/features/publish-candidate/index.server'
 import { agentAdminConnection } from '@/shared/config/core.server'
@@ -86,4 +89,19 @@ export const loadRun = createServerFn()
     const result = data && (await catalog.run(data))
     if (!result) throw notFound()
     return result
+  })
+
+export const loadProcedureGrants = createServerFn()
+  .validator((data: { id: string; cursor: string }) => ({
+    id: recordId(data?.id),
+    cursor: grantCursor(data?.cursor),
+  }))
+  .handler(async ({ data }) => {
+    const connection = agentAdminConnection(requireAdmin())
+    if (!connection) return { error: 'forbidden' as const }
+    if (!data.id || !data.cursor) return { error: 'invalid' as const }
+    const slug = await catalog.procedureSlug(data.id)
+    return slug
+      ? readProcedureAccess(connection, slug, data.cursor)
+      : { error: 'missing' as const }
   })

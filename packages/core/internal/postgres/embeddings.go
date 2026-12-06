@@ -20,7 +20,7 @@ type EmbeddingJob struct {
 func (s Store) EnqueueEmbeddings(ctx context.Context, profileID string, dimensions int) (int64, error) {
 	result, err := s.DB.Exec(ctx, `
 		INSERT INTO procedure_embeddings (profile_id, version_id, dimensions)
-		SELECT $1, active_version_id, $2 FROM procedures p WHERE NOT p.protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=p.active_version_id AND v.uses_credentials)
+		SELECT $1, active_version_id, $2 FROM procedures p WHERE p.deleted_at IS NULL AND NOT p.protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=p.active_version_id AND v.uses_credentials)
 		ON CONFLICT DO NOTHING`, profileID, dimensions)
 	return result.RowsAffected(), err
 }
@@ -31,7 +31,7 @@ func (s Store) ClaimEmbedding(ctx context.Context, profileID string, lease time.
 		WITH pending AS (
 			SELECT e.version_id, p.slug
 			FROM procedure_embeddings e JOIN procedures p ON p.active_version_id = e.version_id
-			WHERE e.profile_id = $1 AND NOT p.protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=p.active_version_id AND v.uses_credentials) AND e.embedding IS NULL AND e.next_attempt_at <= now()
+			WHERE e.profile_id = $1 AND p.deleted_at IS NULL AND NOT p.protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=p.active_version_id AND v.uses_credentials) AND e.embedding IS NULL AND e.next_attempt_at <= now()
 			  AND (e.lease_until IS NULL OR e.lease_until <= now())
 			ORDER BY e.next_attempt_at, e.version_id
 			LIMIT 1 FOR UPDATE OF e SKIP LOCKED
@@ -59,7 +59,7 @@ func (s Store) WithPublicEmbedding(ctx context.Context, job EmbeddingJob, dispat
 		}
 		var public bool
 		err = tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM procedures WHERE slug = $1 AND active_version_id = $2 AND NOT protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=$2 AND v.uses_credentials))
+			SELECT EXISTS (SELECT 1 FROM procedures WHERE slug = $1 AND active_version_id = $2 AND deleted_at IS NULL AND NOT protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=$2 AND v.uses_credentials))
 		`, job.Slug, job.VersionID).Scan(&public)
 		if err != nil || !public {
 			return err
@@ -75,7 +75,7 @@ func (s Store) CompleteEmbedding(ctx context.Context, profileID string, job Embe
 	result, err := s.DB.Exec(ctx, `
 		UPDATE procedure_embeddings SET embedding = $4::text::vector, attempt_token = NULL, lease_until = NULL
 		WHERE profile_id = $1 AND version_id = $2 AND attempt_token = $3
-		  AND EXISTS (SELECT 1 FROM procedures WHERE active_version_id = $2 AND NOT protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=$2 AND v.uses_credentials))
+		  AND EXISTS (SELECT 1 FROM procedures WHERE active_version_id = $2 AND deleted_at IS NULL AND NOT protected AND NOT EXISTS (SELECT 1 FROM procedure_versions v WHERE v.id=$2 AND v.uses_credentials))
 		`, profileID, job.VersionID, job.AttemptToken, vectorText(vector))
 	return result.RowsAffected() == 1, err
 }

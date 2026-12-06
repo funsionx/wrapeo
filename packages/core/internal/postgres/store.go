@@ -96,9 +96,14 @@ func (s Store) PublishFirst(ctx context.Context, slug, digest string, p procedur
 			RETURNING id, active_version_id`, slug).Scan(&procedureID, &version.VersionID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The unique slug makes a competing insert wait. This statement sees the committed version.
+			var archived bool
 			err = tx.QueryRow(ctx, `
-				SELECT id FROM procedures WHERE slug = $1 AND (NOT protected OR NOT $2)
-				FOR SHARE`, slug, managed).Scan(&procedureID)
+                SELECT id, deleted_at IS NOT NULL FROM procedures
+                WHERE slug = $1 AND (deleted_at IS NOT NULL OR NOT protected OR NOT $2)
+                FOR SHARE`, slug, managed).Scan(&procedureID, &archived)
+			if archived {
+				return ErrAlreadyPublished
+			}
 			if err != nil {
 				return err
 			}

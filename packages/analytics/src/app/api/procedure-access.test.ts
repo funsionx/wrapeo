@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { procedureSlug } from '@/entities/catalog/index.server'
 import { currentUser, sameOrigin } from '@/features/admin-session/index.server'
-import { mutateProcedureAccess } from './procedure-access.server'
+import {
+  deleteProcedure,
+  mutateProcedureAccess,
+} from './procedure-access.server'
 
 vi.mock('@/entities/catalog/index.server', () => ({ procedureSlug: vi.fn() }))
 vi.mock('@/features/admin-session/index.server', () => ({
@@ -139,4 +142,48 @@ test('sanitizes Core failures and does not send grant requests for a missing pro
   )
   expect(result.status).toBe(409)
   expect(await result.json()).toEqual({ error: 'conflict' })
+})
+
+test('requires a revision before making the procedure public and forwards the reviewed value', async () => {
+  expect(
+    (
+      await mutateProcedureAccess(
+        request('PUT', { protected: false }),
+        procedure,
+      )
+    ).status,
+  ).toBe(422)
+  expect(fetchCore).not.toHaveBeenCalled()
+  fetchCore.mockResolvedValueOnce(
+    new Response('private failure', { status: 409 }),
+  )
+  const result = await mutateProcedureAccess(
+    request('PUT', { protected: false, expected_revision: 23 }),
+    procedure,
+  )
+  expect(result.status).toBe(409)
+  expect(fetchCore).toHaveBeenLastCalledWith(
+    new URL('http://core:8080/v1/auth/procedures/weather/access'),
+    expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ protected: false, expected_revision: 23 }),
+    }),
+  )
+})
+
+test('archives the looked-up procedure with administrator authorization and origin validation', async () => {
+  vi.mocked(currentUser).mockReturnValueOnce('ordinary')
+  expect((await deleteProcedure(procedure)).status).toBe(403)
+  vi.mocked(sameOrigin).mockReturnValueOnce(false)
+  expect((await deleteProcedure(procedure)).status).toBe(403)
+  expect(fetchCore).not.toHaveBeenCalled()
+  fetchCore.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  expect((await deleteProcedure(procedure)).status).toBe(204)
+  expect(fetchCore).toHaveBeenLastCalledWith(
+    new URL('http://core:8080/v1/admin/procedures/weather'),
+    expect.objectContaining({
+      method: 'DELETE',
+      body: undefined,
+    }),
+  )
 })

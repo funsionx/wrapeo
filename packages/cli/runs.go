@@ -21,6 +21,48 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+type runArguments struct {
+	slug    string
+	input   string
+	version *string
+	hint    bool
+}
+
+func parseRunArguments(args []string, hint bool) *runArguments {
+	// With the slug followed by flag/value pairs, a trailing hint has even
+	// arity. An input or version value spelled --hint stays in its pair.
+	if !hint && len(args) > 0 && len(args)%2 == 0 && args[len(args)-1] == "--hint" {
+		args = args[:len(args)-1]
+		hint = true
+	}
+	if len(args) != 3 && len(args) != 5 {
+		return nil
+	}
+	parsed := runArguments{slug: args[0], hint: hint}
+	var hasInput bool
+	for i := 1; i < len(args); i += 2 {
+		switch args[i] {
+		case "--input":
+			if hasInput {
+				return nil
+			}
+			parsed.input = args[i+1]
+			hasInput = true
+		case "--version":
+			if parsed.version != nil {
+				return nil
+			}
+			parsed.version = &args[i+1]
+		default:
+			return nil
+		}
+	}
+	if !hasInput {
+		return nil
+	}
+	return &parsed
+}
+
 func executeLegacyRun(ctx context.Context, client client, slug, inputArg, version string) (record runlog.Record, err error) {
 	ctx, finishRun := telemetry.Start(ctx, "wrapeo.run", trace.SpanKindInternal)
 	defer func() { finishRun(err == nil && record.Status == runlog.Succeeded) }()

@@ -49,9 +49,12 @@ const token: AgentToken = {
 }
 const access: AccessState = {
   protected: true,
+  revision: 23,
   grants: [{ versionId: active, tokenId: agent, agentName: token.name }],
 }
 const fetchCore = vi.fn<typeof fetch>()
+const loadGrants =
+  vi.fn<(cursor: string) => Promise<AccessResult<AccessState>>>()
 const loadTokens =
   vi.fn<
     (cursor: string) => Promise<{ data: AgentTokenPage } | { error: string }>
@@ -87,6 +90,7 @@ async function render(
         rows={versions}
         result={result}
         loadTokens={loadTokens}
+        loadGrants={loadGrants}
       />,
     ),
   )
@@ -173,7 +177,7 @@ test('revokes an existing grant and requires confirmation before disabling proce
     `/procedures/${procedure.id}`,
     expect.objectContaining({
       method: 'PUT',
-      body: JSON.stringify({ protected: false }),
+      body: JSON.stringify({ protected: false, expected_revision: 23 }),
     }),
   )
   expect(container.textContent).toContain('Protection updated.')
@@ -252,4 +256,61 @@ test('keeps credential-backed versions grantable when procedure-wide protection 
       (option) => (option as HTMLOptionElement).value,
     ),
   ).toEqual([active])
+})
+
+test('combines grant pages from one revision and refreshes when a later page is stale', async () => {
+  await render({ data: { ...access, nextCursor: 'first-page' } })
+  loadGrants
+    .mockResolvedValueOnce({
+      data: {
+        ...access,
+        grants: [
+          {
+            versionId: previous,
+            tokenId: olderAgent,
+            agentName: 'Second page agent',
+          },
+        ],
+        nextCursor: 'second-page',
+      },
+    })
+    .mockResolvedValueOnce({ error: 'conflict' })
+  await click('Load more grants')
+  expect(loadGrants).toHaveBeenLastCalledWith('first-page')
+  expect(container.textContent).toContain(token.name)
+  expect(container.textContent).toContain('Second page agent')
+  await click('Load more grants')
+  expect(loadGrants).toHaveBeenLastCalledWith('second-page')
+  expect(invalidate).toHaveBeenCalledOnce()
+  expect(container.querySelector('[role=alert]')?.textContent).toContain(
+    'The grants changed',
+  )
+})
+
+test('requires a new confirmation after grant changes invalidate a make-public attempt', async () => {
+  await render({ data: access })
+  await click('Turn off procedure-wide protection')
+  await render({ data: { ...access, revision: 24 } })
+  fetchCore.mockResolvedValueOnce(
+    Response.json({ error: 'conflict' }, { status: 409 }),
+  )
+  await click('Turn off protection and clear grants')
+  expect(fetchCore).toHaveBeenLastCalledWith(
+    `/procedures/${procedure.id}`,
+    expect.objectContaining({
+      body: JSON.stringify({ protected: false, expected_revision: 23 }),
+    }),
+  )
+  expect(invalidate).toHaveBeenCalledOnce()
+  expect(container.querySelector('[role=alert]')?.textContent).toContain(
+    'Review the grants and confirm again.',
+  )
+  await click('Turn off procedure-wide protection')
+  await click('Turn off protection and clear grants')
+  expect(fetchCore).toHaveBeenLastCalledWith(
+    `/procedures/${procedure.id}`,
+    expect.objectContaining({
+      body: JSON.stringify({ protected: false, expected_revision: 24 }),
+    }),
+  )
 })

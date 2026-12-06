@@ -6,6 +6,8 @@ import type { AgentTokenPage } from '@/features/manage-agent-tokens'
 import {
   type AccessResult,
   type ProcedureAccess as AccessState,
+  type GrantTarget,
+  type ProtectionMutation,
   updateAccess,
 } from '@/features/manage-procedure-access'
 import { button, monospace, primaryButton } from '@/shared/ui/styles'
@@ -13,9 +15,10 @@ import { button, monospace, primaryButton } from '@/shared/ui/styles'
 export type LoadTokens = (
   cursor: string,
 ) => Promise<{ data: AgentTokenPage } | { error: string }>
+export type LoadGrants = (cursor: string) => Promise<AccessResult<AccessState>>
 type ChangeAccess = (
   method: 'PUT' | 'DELETE',
-  body: { protected: boolean } | { versionId: string; tokenId: string },
+  body: ProtectionMutation | GrantTarget,
 ) => Promise<void>
 
 function GrantForm({
@@ -182,18 +185,26 @@ export function ProcedureAccess({
   rows,
   result,
   loadTokens,
+  loadGrants,
 }: {
   procedure: Procedure
   rows: VersionSummary[]
   result?: AccessResult<AccessState | null>
+  loadGrants: LoadGrants
   loadTokens: LoadTokens
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [announcement, setAnnouncement] = useState('')
-  const [confirmPublic, setConfirmPublic] = useState(false)
+  const [confirmRevision, setConfirmRevision] = useState<number>()
+  const [nextPage, setNextPage] = useState<{
+    first: AccessState
+    loaded: AccessState
+  }>()
   const access = result && 'data' in result ? result.data : null
+  const loaded = nextPage?.first === access ? nextPage.loaded : access
+  const confirmPublic = confirmRevision !== undefined
   const protectedNow = access?.protected ?? procedure.protected
   const protectionEnabled =
     access?.protectionEnabled ?? procedure.protection_enabled
@@ -205,7 +216,7 @@ export function ProcedureAccess({
     protectionEnabled ||
     grantableActive ||
     grantableVersions.length > 0 ||
-    Boolean(access?.grants.length)
+    Boolean(access?.grants.length || access?.nextCursor)
   const secretProtection =
     (protectedNow && !protectionEnabled) ||
     rows.some((row) => row.uses_credentials)
@@ -217,10 +228,22 @@ export function ProcedureAccess({
     try {
       const failure = await updateAccess(procedure.id, method, body)
       if (failure) {
-        setError(failure)
+        if (
+          'protected' in body &&
+          !body.protected &&
+          failure.code === 'conflict'
+        ) {
+          setConfirmRevision(undefined)
+          setNextPage(undefined)
+          await router.invalidate()
+          setError('Access changed. Review the grants and confirm again.')
+        } else {
+          setError(failure.message)
+        }
         return
       }
-      setConfirmPublic(false)
+      setConfirmRevision(undefined)
+      setNextPage(undefined)
       await router.invalidate()
       setAnnouncement(
         'protected' in body
@@ -231,6 +254,37 @@ export function ProcedureAccess({
       )
     } catch {
       setError('Could not refresh the access settings. Reload this page.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function moreGrants() {
+    if (!access || !loaded?.nextCursor) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const page = await loadGrants(loaded.nextCursor)
+      if (
+        ('error' in page && page.error === 'conflict') ||
+        ('data' in page && page.data.revision !== access.revision)
+      ) {
+        setNextPage(undefined)
+        await router.invalidate()
+        setError('The grants changed. Review the updated list.')
+      } else if ('error' in page) {
+        setError('Could not load more grants. Try again.')
+      } else {
+        setNextPage({
+          first: access,
+          loaded: {
+            ...page.data,
+            grants: [...loaded.grants, ...page.data.grants],
+          },
+        })
+      }
+    } catch {
+      setError('Could not load more grants. Try again.')
     } finally {
       setBusy(false)
     }
@@ -254,9 +308,13 @@ export function ProcedureAccess({
           <button
             type="button"
             className={button}
-            disabled={busy || confirmPublic}
+            disabled={
+              busy ||
+              confirmPublic ||
+              (protectionEnabled && access.revision === undefined)
+            }
             onClick={() => {
-              if (protectionEnabled) setConfirmPublic(true)
+              if (protectionEnabled) setConfirmRevision(access.revision)
               else void change('PUT', { protected: true })
             }}
           >
@@ -266,6 +324,12 @@ export function ProcedureAccess({
           </button>
         )}
       </header>
+      {access && protectionEnabled && access.revision === undefined && (
+        <p className="text-[.86rem] text-muted">
+          Reload after Core supports revising procedure grants to turn off
+          protection.
+        </p>
+      )}
       {secretProtection && (
         <p className="text-[.86rem] text-muted">
           Versions with secrets always require an individual grant.
@@ -304,7 +368,7 @@ export function ProcedureAccess({
               type="button"
               className={button}
               disabled={busy}
-              onClick={() => setConfirmPublic(false)}
+              onClick={() => setConfirmRevision(undefined)}
             >
               Cancel
             </button>
@@ -313,7 +377,11 @@ export function ProcedureAccess({
               className={button}
               disabled={busy}
               onClick={() => {
-                void change('PUT', { protected: false })
+                if (confirmRevision !== undefined)
+                  void change('PUT', {
+                    protected: false,
+                    expected_revision: confirmRevision,
+                  })
               }}
             >
               Turn off protection and clear grants
@@ -321,7 +389,7 @@ export function ProcedureAccess({
           </div>
         </div>
       )}
-      {access && showGrants && (
+      {loaded && showGrants && (
         <>
           <div className="grid gap-2 border-t border-line pt-4">
             <h3 className="mb-0">Version grants</h3>
@@ -337,12 +405,12 @@ export function ProcedureAccess({
               busy={busy}
             />
           </div>
-          {access.grants.length ? (
+          {loaded.grants.length ? (
             <ul
               aria-label="Current version grants"
               className="m-0 list-none divide-y divide-line border-y border-line p-0"
             >
-              {access.grants.map((grant) => (
+              {loaded.grants.map((grant) => (
                 <li
                   key={`${grant.versionId}/${grant.tokenId}`}
                   className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-3 narrow:grid-cols-1"
@@ -381,6 +449,16 @@ export function ProcedureAccess({
             </ul>
           ) : (
             <p className="text-[.86rem] text-muted">No version grants yet.</p>
+          )}
+          {loaded.nextCursor && (
+            <button
+              type="button"
+              className={`${button} justify-self-start`}
+              disabled={busy}
+              onClick={moreGrants}
+            >
+              Load more grants
+            </button>
           )}
         </>
       )}

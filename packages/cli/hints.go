@@ -11,10 +11,7 @@ import (
 
 // A trailing flag is only removed when the preceding arguments form a command.
 // This keeps literal values, such as an input file named --hint, usable.
-func takeHintFlag(args []string) ([]string, bool) {
-	if len(args) > 0 && args[0] == "--hint" {
-		return args[1:], true
-	}
+func takeTrailingHintFlag(args []string) ([]string, bool) {
 	last := len(args) - 1
 	if last < 2 || args[last] != "--hint" || !validCommand(args[:last]) {
 		return args, false

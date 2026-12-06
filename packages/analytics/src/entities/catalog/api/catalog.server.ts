@@ -49,18 +49,22 @@ async function query<Row extends QueryResultRow>(
   }
 }
 
-export async function databaseReady() {
-  await query(`
-    SELECT p.id, p.protection_enabled, v.id, v.uses_credentials, r.id, r.queued_at FROM analytics_procedures_v1 p
-    CROSS JOIN analytics_versions_v1 v CROSS JOIN analytics_runs_v1 r LIMIT 0
-  `)
-}
-
+const procedureColumns =
+  'p.id, p.slug, p.active_version_id, p.protected, p.protection_enabled'
+const versionColumns =
+  'v.id, v.procedure_id, v.slug, v.parent_version_id, v.content_digest, v.created_at, v.is_active, v.uses_credentials'
 const runColumns =
   'r.id, r.version_id, r.procedure_id, r.slug, r.executor_kind, r.status, r.started_at, r.deadline_at, r.finished_at, r.queued_at'
 const submittedAt = 'COALESCE(queued_at, started_at)'
-const versionColumns =
-  'id, procedure_id, slug, parent_version_id, content_digest, created_at, is_active, uses_credentials'
+
+export async function databaseReady() {
+  await query(`
+    SELECT ${procedureColumns}, ${versionColumns}, v.manifest, v.source,
+           ${runColumns}, r.input, r.output, r.error
+    FROM analytics_procedures_v1 p
+    CROSS JOIN analytics_versions_v1 v CROSS JOIN analytics_runs_v1 r LIMIT 0
+  `)
+}
 
 function pageOf<Row>(rows: Row[], page: number) {
   return {
@@ -97,7 +101,7 @@ export function recentRuns() {
 export async function procedures(q: string, page: number) {
   const rows = await query<ProcedureCard>(
     `
-    SELECT p.id, p.slug, p.active_version_id, p.protected, p.protection_enabled,
+    SELECT ${procedureColumns},
            v.manifest::jsonb ->> 'description' AS description
     FROM analytics_procedures_v1 p
     LEFT JOIN analytics_versions_v1 v ON v.id = p.active_version_id
@@ -111,13 +115,13 @@ export async function procedures(q: string, page: number) {
 
 export async function versions(procedureId: string, page: number) {
   const [procedure] = await query<Procedure>(
-    'SELECT id, slug, active_version_id, protected, protection_enabled FROM analytics_procedures_v1 WHERE id = $1',
+    `SELECT ${procedureColumns} FROM analytics_procedures_v1 p WHERE id = $1`,
     [procedureId],
   )
   if (!procedure) return null
   const rows = await query<VersionSummary>(
     `
-    SELECT ${versionColumns} FROM analytics_versions_v1 WHERE procedure_id = $1
+    SELECT ${versionColumns} FROM analytics_versions_v1 v WHERE procedure_id = $1
     ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3
   `,
     [procedureId, pageSize + 1, (page - 1) * pageSize],
@@ -128,7 +132,7 @@ export async function versions(procedureId: string, page: number) {
 export async function version(id: string): Promise<Version | null> {
   const [row] = await query<Version>(
     `
-    SELECT ${versionColumns}, manifest, source FROM analytics_versions_v1 WHERE id = $1
+    SELECT ${versionColumns}, manifest, source FROM analytics_versions_v1 v WHERE id = $1
   `,
     [id],
   )
@@ -203,7 +207,7 @@ export async function inspectVersion(
 
 export async function versionSlug(id: string): Promise<string | null> {
   const [row] = await query<{ slug: string }>(
-    'SELECT slug FROM analytics_versions_v1 WHERE id = $1',
+    'SELECT slug FROM analytics_versions_v1 v WHERE id = $1',
     [id],
   )
   return row?.slug ?? null

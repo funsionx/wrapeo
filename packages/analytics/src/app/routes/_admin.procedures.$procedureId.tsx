@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { pageSearch } from '@/entities/catalog'
 import { ProcedurePage } from '@/pages/procedure'
 import { loadAgentTokens } from '../api/agent-tokens'
-import { loadVersions } from '../api/catalog'
+import { loadProcedureGrants, loadVersions } from '../api/catalog'
 import { mutateProcedureAccess } from '../api/procedure-access.server'
 
 export const Route = createFileRoute('/_admin/procedures/$procedureId')({
@@ -33,6 +33,10 @@ function Procedure() {
       hasMore={hasMore}
       access={'access' in result ? result.access : undefined}
       secrets={'secrets' in result ? result.secrets : undefined}
+      canDelete={'access' in result}
+      loadGrants={(cursor) =>
+        loadProcedureGrants({ data: { id: procedure.id, cursor } })
+      }
       loadTokens={(cursor) => loadAgentTokens({ data: cursor })}
     />
   )

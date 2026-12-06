@@ -7,6 +7,7 @@ import {
   revokeToken,
 } from '@/features/manage-agent-tokens'
 import { SecretSetupInvitation } from '@/features/manage-procedure-secrets'
+import { ConfirmAction } from '@/shared/ui/ConfirmAction'
 import { Empty } from '@/shared/ui/Empty'
 import { button, sectionHeading, textLink } from '@/shared/ui/styles'
 import { Timestamp } from '@/shared/ui/Timestamp'
@@ -139,26 +140,41 @@ export function AgentTokenList({
   cursor,
   procedure,
   version,
+  onClear,
+  announcement,
 }: {
   data: AgentTokenPage
   cursor: string
   procedure: string
   version: string
+  onClear: () => Promise<string | null>
+  announcement: string
 }) {
   return (
     <section aria-labelledby="listed-tokens">
-      <header className={sectionHeading}>
+      <header className={`${sectionHeading} flex-wrap`}>
         <h2 id="listed-tokens">Issued tokens</h2>
-        {cursor && (
-          <Link
-            className={textLink}
-            to="/agent-tokens"
-            search={{ procedure, version }}
-          >
-            Newest tokens
-          </Link>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {cursor && (
+            <Link
+              className={textLink}
+              to="/agent-tokens"
+              search={{ procedure, version }}
+            >
+              Newest tokens
+            </Link>
+          )}
+          <ConfirmAction label="Clear revoked tokens" action={onClear}>
+            Remove all revoked tokens from the agent token list. Historical runs
+            still identify their original owners.
+          </ConfirmAction>
+        </div>
       </header>
+      {announcement && (
+        <p role="status" className="mb-3 text-[.86rem] text-muted">
+          {announcement}
+        </p>
+      )}
       {data.tokens.length ? (
         <ul className="m-0 list-none divide-y divide-line rounded-[8px] border border-line bg-surface p-0">
           {data.tokens.map((token) => (

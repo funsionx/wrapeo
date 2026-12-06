@@ -2,10 +2,12 @@ import { writeSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
+import { isMap, isNumberObject, isSet } from 'node:util/types';
 
 const valueLimit = 1024 * 1024;
 const parse = JSON.parse;
 const stringify = JSON.stringify;
+const isFinite = Number.isFinite;
 const byteLength = Buffer.byteLength;
 const from = Buffer.from;
 const exit = process.exit.bind(process);
@@ -85,6 +87,18 @@ function failure(code, message) {
   return stringify({status: 'failed', error: {code, message}});
 }
 
+function validateJSONValue(_key, value) {
+  // The replacer sees values after toJSON, before they can be omitted or coerced.
+  if (isNumberObject(value)) value = +value;
+  const type = typeof value;
+  if ((type === 'number' && !isFinite(value)) ||
+      type === 'undefined' || type === 'function' || type === 'symbol' ||
+      isMap(value) || isSet(value)) {
+    throw new TypeError('Invalid JSON value');
+  }
+  return value;
+}
+
 async function execute() {
   if (process.versions.node.split('.')[0] !== '26') {
     return failure('runtime_version', 'procedure requires Node.js 26');
@@ -104,12 +118,9 @@ async function execute() {
 
   let json;
   try {
-    json = stringify(value);
+    json = stringify(value, validateJSONValue);
   } catch {
-    return failure('invalid_output', 'result cannot be serialized as JSON');
-  }
-  if (json === undefined) {
-    return failure('invalid_output', 'result must be a JSON value');
+    return failure('invalid_output', 'result must be a serializable JSON value');
   }
   if (byteLength(json, 'utf8') > valueLimit) {
     return failure('output_limit', 'serialized result exceeds the size limit');

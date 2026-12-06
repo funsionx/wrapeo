@@ -150,7 +150,7 @@ func (s authStore) login(ctx context.Context, rawURL, envToken string, fromStdin
 	}
 	defer lock.Close()
 	old, err := s.load()
-	if err != nil {
+	if err != nil && !errors.Is(err, errInvalidAuthProfile) {
 		return authStatus{}, err
 	}
 	profile := authProfile{URL: status.URL, Source: source}

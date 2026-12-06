@@ -1,6 +1,10 @@
 import { useRouter } from '@tanstack/react-router'
 import { CircleAlert } from 'lucide-react'
-import type { AgentTokenPage } from '@/features/manage-agent-tokens'
+import { useState } from 'react'
+import {
+  type AgentTokenPage,
+  clearRevokedTokens,
+} from '@/features/manage-agent-tokens'
 import { Empty } from '@/shared/ui/Empty'
 import { PageHeading } from '@/shared/ui/PageHeading'
 import { button } from '@/shared/ui/styles'
@@ -19,6 +23,29 @@ export function AgentTokensPage({
   result: { data: AgentTokenPage } | { error: string }
 }) {
   const router = useRouter()
+  const [announcement, setAnnouncement] = useState('')
+  const pageKey = `${cursor}/${procedure}/${version}`
+  async function clearRevoked() {
+    const result = await clearRevokedTokens()
+    if ('error' in result) return result.error
+    const { removed } = result.data
+    setAnnouncement(
+      removed
+        ? `Cleared ${removed} revoked ${removed === 1 ? 'token' : 'tokens'}.`
+        : 'No revoked tokens to clear.',
+    )
+    if (cursor) {
+      await router.navigate({
+        to: '/agent-tokens',
+        search: { procedure, version },
+        replace: true,
+      })
+    } else {
+      await router.invalidate()
+    }
+    return null
+  }
+
   function refresh() {
     void router.invalidate()
   }
@@ -29,13 +56,16 @@ export function AgentTokensPage({
         Grant an agent time-limited access to Wrapeo Core.
       </PageHeading>
       <div className="grid gap-8">
-        <IssueToken onIssued={refresh} />
+        <IssueToken key={pageKey} onIssued={refresh} />
         {'data' in result ? (
           <AgentTokenList
+            key={pageKey}
             data={result.data}
             cursor={cursor}
             procedure={procedure}
             version={version}
+            onClear={clearRevoked}
+            announcement={announcement}
           />
         ) : (
           <section aria-label="Issued tokens">

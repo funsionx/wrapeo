@@ -4,6 +4,7 @@ import { currentUser, sameOrigin } from '@/features/admin-session/index.server'
 import {
   type AccessError,
   accessMutation,
+  archiveProcedure,
   setProcedureProtection,
   updateProcedureGrant,
 } from '@/features/manage-procedure-access/index.server'
@@ -58,16 +59,31 @@ export async function mutateProcedureAccess(
     const slug = await procedureSlug(id)
     if (!slug) return failed('missing')
     if ('protected' in input) {
-      const result = await setProcedureProtection(
-        connection,
-        slug,
-        input.protected,
-      )
+      const result = await setProcedureProtection(connection, slug, input)
       return 'error' in result
         ? failed(result.error)
         : Response.json(result.data)
     }
     const result = await updateProcedureGrant(connection, slug, method, input)
+    return 'error' in result
+      ? failed(result.error)
+      : new Response(null, { status: 204 })
+  } catch {
+    return failed('unavailable')
+  }
+}
+
+export async function deleteProcedure(procedureId: string) {
+  const username = currentUser()
+  if (!username || !sameOrigin()) return failed('forbidden')
+  const connection = agentAdminConnection(username)
+  if (!connection) return failed('forbidden')
+  const id = recordId(procedureId)
+  if (!id) return failed('missing')
+  try {
+    const slug = await procedureSlug(id)
+    if (!slug) return failed('missing')
+    const result = await archiveProcedure(connection, slug)
     return 'error' in result
       ? failed(result.error)
       : new Response(null, { status: 204 })
