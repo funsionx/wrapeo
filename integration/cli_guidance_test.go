@@ -53,6 +53,13 @@ func TestCLIHelp(t *testing.T) {
 					!strings.Contains(help, "Example:") || !strings.Contains(help, "JSON") {
 					t.Fatalf("%v did not show usage, example, and JSON output: %q", args, help)
 				}
+				if name == "run" {
+					for _, wording := range []string{"to Core", "by Runner", "WRAPEO_LEGACY_EXECUTION=1", "local Node.js 26"} {
+						if !strings.Contains(help, wording) {
+							t.Fatalf("%v did not explain server execution and local opt-in: %q", args, help)
+						}
+					}
+				}
 			}
 		})
 	}

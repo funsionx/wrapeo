@@ -31,6 +31,11 @@ type Registration struct {
 	TimeoutMS    int64           `json:"timeout_ms"`
 }
 
+const (
+	QueueFullMessage  = "the server run queue is full"
+	QueueQuotaMessage = "too many queued runs for this credential"
+)
+
 type Submission struct {
 	RunID     string          `json:"run_id"`
 	VersionID string          `json:"version_id,omitempty"`

@@ -18,8 +18,8 @@ const notifyRuns = "SELECT pg_notify('wrapeo_run_jobs', '')"
 const queueLease = "interval '30 seconds'"
 
 var (
-	ErrQueueFull        = errors.New("the server run queue is full")
-	ErrQueueQuota       = errors.New("too many queued runs for this credential")
+	ErrQueueFull        = errors.New(runlog.QueueFullMessage)
+	ErrQueueQuota       = errors.New(runlog.QueueQuotaMessage)
 	ErrAttemptLost      = errors.New("the execution attempt is no longer active")
 	ErrDeniedRun        = errors.New("procedure access was revoked before execution")
 	ErrApprovalRequired = errors.New("this procedure version requires credential approval in Analytics")

@@ -209,8 +209,7 @@ attempts:
 		var response *coreResponseError
 		errors.As(last, &response)
 		if submission {
-			refused = response != nil && response.hasRetryAfter &&
-				(response.status == http.StatusTooManyRequests || response.status == http.StatusServiceUnavailable)
+			refused = response != nil && response.admissionRefused
 			ambiguous = ambiguous || !refused
 		}
 		delay := time.Duration(attempt) * 100 * time.Millisecond

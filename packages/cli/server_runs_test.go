@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wrapeo/internal/runlog"
 )
 
 func TestRunUsesCoreWithoutDownloadingPackage(t *testing.T) {
@@ -71,6 +73,7 @@ func TestRunRetriesQueueRefusalAfterRetryAfterWithSameSubmission(t *testing.T) {
 			firstSent = time.Now()
 			recorder.Header().Set("Retry-After", "1")
 			recorder.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(recorder).Encode(map[string]string{"error": runlog.QueueQuotaMessage})
 			return recorder.Result(), nil
 		}
 		if string(body) != firstBody || time.Since(firstSent) < time.Second {
@@ -105,6 +108,7 @@ func TestRunAdmissionReceipts(t *testing.T) {
 	}{
 		{"quota refusal beyond deadline", "", http.StatusTooManyRequests, false, 1},
 		{"queue refusal beyond deadline", "", http.StatusServiceUnavailable, false, 1},
+		{"proxy 503 with Retry-After", "proxy retry", http.StatusServiceUnavailable, true, 1},
 		{"transport loss then quota refusal", "connection lost", http.StatusTooManyRequests, true, 2},
 		{"gateway failure then queue refusal", "unconfirmed 503", http.StatusServiceUnavailable, true, 2},
 		{"invalid acknowledgement then refusal", "invalid 202", http.StatusTooManyRequests, true, 2},
@@ -135,6 +139,11 @@ func TestRunAdmissionReceipts(t *testing.T) {
 					case "unconfirmed 503":
 						recorder.WriteHeader(http.StatusServiceUnavailable)
 						return recorder.Result(), nil
+					case "proxy retry":
+						recorder.Header().Set("Retry-After", "120")
+						recorder.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = io.WriteString(recorder, "The upstream response was unavailable")
+						return recorder.Result(), nil
 					case "invalid 202":
 						recorder.WriteHeader(http.StatusAccepted)
 						return recorder.Result(), nil
@@ -145,6 +154,12 @@ func TestRunAdmissionReceipts(t *testing.T) {
 				}
 				recorder.Header().Set("Retry-After", "120")
 				recorder.WriteHeader(tc.final)
+				switch tc.final {
+				case http.StatusTooManyRequests:
+					_ = json.NewEncoder(recorder).Encode(map[string]string{"error": runlog.QueueQuotaMessage})
+				case http.StatusServiceUnavailable:
+					_ = json.NewEncoder(recorder).Encode(map[string]string{"error": runlog.QueueFullMessage})
+				}
 				return recorder.Result(), nil
 			})
 			_, err = executeRun(t.Context(), c, "example", "{}", "")

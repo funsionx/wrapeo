@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"wrapeo/internal/procedure"
+	"wrapeo/internal/runlog"
 	"wrapeo/internal/telemetry"
 )
 
@@ -31,12 +32,12 @@ type retryableRequestError struct{ error }
 func (e *retryableRequestError) Unwrap() error { return e.error }
 
 type coreResponseError struct {
-	status        int
-	method        string
-	message       string
-	source        string
-	retryAfter    time.Duration
-	hasRetryAfter bool
+	status           int
+	method           string
+	message          string
+	source           string
+	retryAfter       time.Duration
+	admissionRefused bool
 }
 
 func (e *coreResponseError) Error() string { return e.message }
@@ -126,13 +127,16 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, procedure.MaxBodyBytes+1))
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted {
 		var failure struct{ Error string }
+		var queueRefused bool
 		message := fmt.Sprintf("Core returned HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 		if readErr == nil && len(data) <= procedure.MaxBodyBytes && json.Unmarshal(data, &failure) == nil && failure.Error != "" {
 			message = fmt.Sprintf("Core returned HTTP %d: %s", resp.StatusCode, strings.ReplaceAll(failure.Error, c.token, "[redacted]"))
+			queueRefused = (resp.StatusCode == http.StatusTooManyRequests && failure.Error == runlog.QueueQuotaMessage) ||
+				(resp.StatusCode == http.StatusServiceUnavailable && failure.Error == runlog.QueueFullMessage)
 		}
 		delay, validDelay := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 		err := &coreResponseError{status: resp.StatusCode, method: method, message: message,
-			retryAfter: delay, hasRetryAfter: validDelay}
+			retryAfter: delay, admissionRefused: validDelay && queueRefused}
 		switch resp.StatusCode {
 		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
 			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
