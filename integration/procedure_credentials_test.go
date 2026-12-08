@@ -152,7 +152,11 @@ func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 			return response.StatusCode, runlog.StartTiming{}, err
 		}
 		lease, err := time.Parse(time.RFC3339Nano, response.Header.Get(runlog.StartLeaseHeader))
-		return response.StatusCode, runlog.StartTiming{DeadlineAt: deadline, LeaseExpiresAt: lease}, err
+		if err != nil {
+			return response.StatusCode, runlog.StartTiming{}, err
+		}
+		sample, err := time.Parse(time.RFC3339Nano, response.Header.Get(runlog.StartSampleHeader))
+		return response.StatusCode, runlog.StartTiming{DeadlineAt: deadline, LeaseExpiresAt: lease, SampledAt: sample}, err
 	}
 	assertStart := func(runID, attemptID string, expectedStatus int) runlog.StartTiming {
 		t.Helper()
@@ -171,9 +175,13 @@ func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 	replayed := assertStart(id, firstClaim.Attempt, http.StatusNoContent)
 	assertStart(id, "6b5994ac-6bc1-447c-894c-9a9b814f1010", http.StatusConflict)
 	var persisted runlog.StartTiming
-	if err := db.QueryRow(t.Context(), `SELECT r.deadline_at,j.lease_expires_at FROM runs r
-		JOIN run_jobs j ON j.run_id=r.id WHERE r.id=$1`, id).Scan(&persisted.DeadlineAt, &persisted.LeaseExpiresAt); err != nil {
+	if err := db.QueryRow(t.Context(), `SELECT r.deadline_at,j.lease_expires_at,r.started_at FROM runs r
+		JOIN run_jobs j ON j.run_id=r.id WHERE r.id=$1`, id).Scan(&persisted.DeadlineAt, &persisted.LeaseExpiresAt, &persisted.SampledAt); err != nil {
 		t.Fatal(err)
+	}
+	if !timing.SampledAt.Equal(persisted.SampledAt) || replayed.SampledAt.Before(timing.SampledAt) {
+		t.Fatalf("unexpected start clock samples: start %s, replay %s, persisted start %s",
+			timing.SampledAt, replayed.SampledAt, persisted.SampledAt)
 	}
 	for _, actual := range []runlog.StartTiming{timing, replayed} {
 		if !actual.DeadlineAt.Equal(persisted.DeadlineAt) || !actual.LeaseExpiresAt.Equal(persisted.LeaseExpiresAt) {

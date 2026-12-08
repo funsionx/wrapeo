@@ -260,9 +260,9 @@ func (s Store) Start(ctx context.Context, id, attemptID string) (runlog.StartTim
    FROM started s WHERE j.run_id=s.id RETURNING j.lease_expires_at
   )
   SELECT c.status, c.permitted, COALESCE(s.deadline_at,c.deadline_at),
-         COALESCE(n.lease_expires_at,c.lease_expires_at)
+         COALESCE(n.lease_expires_at,c.lease_expires_at), statement_timestamp()
   FROM candidate c LEFT JOIN started s ON true LEFT JOIN renewed n ON true`, id, attemptID).
-			Scan(&state, &permitted, &deadline, &timing.LeaseExpiresAt)
+			Scan(&state, &permitted, &deadline, &timing.LeaseExpiresAt, &timing.SampledAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrAttemptLost
 		}

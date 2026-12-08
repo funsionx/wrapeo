@@ -60,7 +60,7 @@ func TestWorkerRetriesSameFinish(t *testing.T) {
 			t.Errorf("bad attempt request: %+v (%v)", payload, err)
 		}
 		if r.URL.Path == "/internal/runner/"+test.RunID+"/start" {
-			writeTestStart(w, time.Now().Add(time.Second), time.Now().Add(leaseDuration))
+			writeTestStart(w, time.Now().Add(time.Second), time.Now().Add(leaseDuration), time.Now())
 		}
 		if r.URL.Path == "/internal/runner/"+test.RunID+"/finish" {
 			if payload.Result == nil || payload.Result.Status != runlog.Succeeded || string(payload.Result.Output) != `"test"` {
@@ -110,7 +110,7 @@ func TestWorkerCancelsExecutionOnLeaseLoss(t *testing.T) {
 			finish = true
 			w.WriteHeader(http.StatusNoContent)
 		default:
-			writeTestStart(w, time.Now().Add(time.Second), time.Now().Add(leaseDuration))
+			writeTestStart(w, time.Now().Add(time.Second), time.Now().Add(leaseDuration), time.Now())
 			w.WriteHeader(http.StatusNoContent)
 		}
 	})
@@ -132,15 +132,17 @@ func TestWorkerCancelsExecutionOnLeaseLoss(t *testing.T) {
 	}
 }
 
-func writeTestStart(w http.ResponseWriter, deadline, lease time.Time) {
+func writeTestStart(w http.ResponseWriter, deadline, lease, sample time.Time) {
 	w.Header().Set(runlog.StartDeadlineHeader, deadline.Format(time.RFC3339Nano))
 	w.Header().Set(runlog.StartLeaseHeader, lease.Format(time.RFC3339Nano))
+	w.Header().Set(runlog.StartSampleHeader, sample.Format(time.RFC3339Nano))
 }
 
 func TestWorkerRetriesAStartWithLostConfirmation(t *testing.T) {
 	test := testJob(t)
-	deadline := time.Now().Add(10 * time.Second)
-	lease := time.Now().Add(leaseDuration)
+	const skew = time.Hour
+	deadline := time.Now().Add(skew + 10*time.Second)
+	lease := time.Now().Add(skew + leaseDuration)
 	starts := 0
 	client := testCoreClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/runner/"+test.RunID+"/start" {
@@ -149,7 +151,7 @@ func TestWorkerRetriesAStartWithLostConfirmation(t *testing.T) {
 				t.Errorf("invalid start: %v (%v)", request, err)
 			}
 			starts++
-			writeTestStart(w, deadline, lease)
+			writeTestStart(w, deadline, lease, time.Now().Add(skew))
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -170,8 +172,9 @@ func TestWorkerRetriesAStartWithLostConfirmation(t *testing.T) {
 				t.Errorf("execution began without confirmation of the original attempt")
 			}
 			acknowledged, ok := ctx.Deadline()
-			if !ok || !acknowledged.Equal(deadline) {
-				t.Errorf("execution deadline = %s, want %s", acknowledged, deadline)
+			want := deadline.Add(-skew)
+			if !ok || acknowledged.After(want) || want.Sub(acknowledged) > time.Second {
+				t.Errorf("local deadline = %s, want close to %s", acknowledged, want)
 			}
 			return runlog.Result{Status: runlog.Succeeded, Output: got.Input}
 		})}
@@ -182,7 +185,7 @@ func TestWorkerRetriesAStartWithLostConfirmation(t *testing.T) {
 }
 
 func TestWorkerDoesNotLaunchWithoutLiveStartConfirmation(t *testing.T) {
-	for _, name := range []string{"forbidden", "missing deadline", "expired deadline", "expired lease"} {
+	for _, name := range []string{"forbidden", "missing deadline", "expired lease"} {
 		t.Run(name, func(t *testing.T) {
 			test := testJob(t)
 			starts := 0
@@ -191,16 +194,14 @@ func TestWorkerDoesNotLaunchWithoutLiveStartConfirmation(t *testing.T) {
 				if r.URL.Path != "/internal/runner/"+test.RunID+"/start" {
 					t.Errorf("unexpected request %s", r.URL.Path)
 				}
-				later := time.Now().Add(time.Minute)
-				earlier := time.Now().Add(-time.Second)
 				switch name {
 				case "forbidden":
 					w.WriteHeader(http.StatusForbidden)
 					return
-				case "expired deadline":
-					writeTestStart(w, earlier, later)
 				case "expired lease":
-					writeTestStart(w, later, earlier)
+					now := time.Now()
+					writeTestStart(w, now.Add(time.Second), now.Add(time.Millisecond), now)
+					time.Sleep(10 * time.Millisecond)
 				}
 				w.WriteHeader(http.StatusNoContent)
 			})
@@ -214,6 +215,37 @@ func TestWorkerDoesNotLaunchWithoutLiveStartConfirmation(t *testing.T) {
 				t.Errorf("start requests = %d, want 1", starts)
 			}
 		})
+	}
+}
+
+func TestWorkerReportsTimeoutAfterDelayedStartConfirmation(t *testing.T) {
+	test := testJob(t)
+	var result *runlog.Result
+	client := testCoreClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/internal/runner/" + test.RunID + "/start":
+			now := time.Now()
+			writeTestStart(w, now.Add(time.Millisecond), now.Add(leaseDuration), now)
+			time.Sleep(10 * time.Millisecond)
+		case "/internal/runner/" + test.RunID + "/finish":
+			var request attemptRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.AttemptID != test.AttemptID {
+				t.Fatalf("invalid finish: %v (%v)", request, err)
+			}
+			result = request.Result
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	service := worker{core: client, heartbeatInterval: time.Hour,
+		sandbox: testSandbox(func(context.Context, job, broker) runlog.Result {
+			t.Fatal("sandbox launched after its confirmed deadline")
+			return runlog.Result{}
+		})}
+	service.process(t.Context(), test)
+	if result == nil || result.Status != runlog.Failed || result.Error == nil || result.Error.Code != "timeout" {
+		t.Fatalf("expected a recorded timeout, got %+v", result)
 	}
 }
 

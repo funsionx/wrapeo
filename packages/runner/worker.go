@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	leaseDuration = 30 * time.Second
-	maxRunTimeout = time.Duration(runlog.MaxTimeoutMS) * time.Millisecond
+	leaseDuration      = 30 * time.Second
+	timeoutResultGrace = 10 * time.Second // Core's grace period for recording a timeout.
+	maxRunTimeout      = time.Duration(runlog.MaxTimeoutMS) * time.Millisecond
 )
 
 type sandbox interface {
@@ -60,8 +61,7 @@ func (w worker) process(ctx context.Context, job job) {
 		}
 		return
 	}
-	now := time.Now()
-	if !now.Before(timing.DeadlineAt) || !now.Before(timing.LeaseExpiresAt) {
+	if !time.Now().Before(timing.LeaseExpiresAt) {
 		return
 	}
 
@@ -73,24 +73,28 @@ func (w worker) process(ctx context.Context, job job) {
 		lastLease <- w.renew(renew, job, timing.LeaseExpiresAt, release)
 	}()
 
-	result := validateJob(job)
-	if result == nil {
-		run, cancel := context.WithDeadline(held, timing.DeadlineAt)
-		if run.Err() != nil || !time.Now().Before(timing.LeaseExpiresAt) {
-			cancel()
-			stopRenew()
-			<-lastLease
-			return
-		}
-		resultValue := w.sandbox.execute(run, job, func(ctx context.Context, request outboundRequest) (outboundResponse, error) {
+	var result *runlog.Result
+	if time.Now().Before(timing.DeadlineAt) {
+		result = validateJob(job)
+	}
+	run, cancel := context.WithDeadline(held, timing.DeadlineAt)
+	if !time.Now().Before(timing.LeaseExpiresAt) {
+		cancel()
+		stopRenew()
+		<-lastLease
+		return
+	}
+	if run.Err() == nil && result == nil {
+		outcome := w.sandbox.execute(run, job, func(ctx context.Context, request outboundRequest) (outboundResponse, error) {
 			return w.core.request(ctx, job, request)
 		})
-		if run.Err() == context.DeadlineExceeded {
-			resultValue = failed("timeout", "procedure exceeded its execution timeout")
-		}
-		cancel()
-		result = &resultValue
+		result = &outcome
 	}
+	if run.Err() == context.DeadlineExceeded {
+		outcome := failed("timeout", "procedure exceeded its execution timeout")
+		result = &outcome
+	}
+	cancel()
 	stopRenew()
 	leaseUntil := <-lastLease
 	if leaseUntil.IsZero() {
@@ -100,6 +104,13 @@ func (w worker) process(ctx context.Context, job job) {
 	if ctx.Err() != nil {
 		message := runlog.Error{Code: "runner_shutdown", Message: "Runner shut down before confirming the result"}
 		result = &runlog.Result{Status: runlog.Unknown, Error: &message}
+	}
+	if result == nil {
+		return
+	}
+	if grace := timing.DeadlineAt.Add(timeoutResultGrace); result.Error != nil &&
+		result.Error.Code == "timeout" && grace.Before(leaseUntil) {
+		leaseUntil = grace
 	}
 	finish, cancelFinish := context.WithDeadline(context.WithoutCancel(ctx), leaseUntil)
 	defer cancelFinish()

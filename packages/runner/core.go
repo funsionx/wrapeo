@@ -161,6 +161,7 @@ func (c *coreClient) start(ctx context.Context, job job) (runlog.StartTiming, er
 func (c *coreClient) sendStart(ctx context.Context, job job) (runlog.StartTiming, bool, error) {
 	requestCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
+	sent := time.Now()
 	resp, err := c.post(requestCtx, job.RunID+"/start", attemptRequest{AttemptID: job.AttemptID})
 	if err != nil {
 		// Once the request has been sent, EOFs, stream resets and other
@@ -177,13 +178,19 @@ func (c *coreClient) sendStart(ctx context.Context, job job) (runlog.StartTiming
 	}
 	deadline, deadlineErr := time.Parse(time.RFC3339Nano, resp.Header.Get(runlog.StartDeadlineHeader))
 	lease, leaseErr := time.Parse(time.RFC3339Nano, resp.Header.Get(runlog.StartLeaseHeader))
-	if deadlineErr != nil || leaseErr != nil || deadline.IsZero() || lease.IsZero() {
+	sample, sampleErr := time.Parse(time.RFC3339Nano, resp.Header.Get(runlog.StartSampleHeader))
+	if deadlineErr != nil || leaseErr != nil || sampleErr != nil || sample.IsZero() ||
+		!deadline.After(sample) || !lease.After(sample) {
 		return runlog.StartTiming{}, false, errors.New("Core returned invalid Runner start timing")
 	}
 	if err := ctx.Err(); err != nil {
 		return runlog.StartTiming{}, false, err
 	}
-	return runlog.StartTiming{DeadlineAt: deadline, LeaseExpiresAt: lease}, false, nil
+	// Translate the database's timing onto the local monotonic clock. Using
+	// send time accounts conservatively for transit and processing delays.
+	return runlog.StartTiming{
+		DeadlineAt: sent.Add(deadline.Sub(sample)), LeaseExpiresAt: sent.Add(lease.Sub(sample)), SampledAt: sent,
+	}, false, nil
 }
 
 func (c *coreClient) update(ctx context.Context, job job, action string, result *runlog.Result) error {

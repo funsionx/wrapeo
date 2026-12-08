@@ -276,6 +276,7 @@ func (a api) startRun(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			w.Header().Set(runlog.StartDeadlineHeader, timing.DeadlineAt.UTC().Format(time.RFC3339Nano))
 			w.Header().Set(runlog.StartLeaseHeader, timing.LeaseExpiresAt.UTC().Format(time.RFC3339Nano))
+			w.Header().Set(runlog.StartSampleHeader, timing.SampledAt.UTC().Format(time.RFC3339Nano))
 		}
 		workerOutcome(w, err)
 	}
