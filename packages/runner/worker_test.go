@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -58,6 +59,9 @@ func TestWorkerRetriesSameFinish(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.AttemptID != test.AttemptID {
 			t.Errorf("bad attempt request: %+v (%v)", payload, err)
 		}
+		if r.URL.Path == "/internal/runner/"+test.RunID+"/start" {
+			writeTestStart(w, time.Now().Add(time.Second), time.Now().Add(leaseDuration))
+		}
 		if r.URL.Path == "/internal/runner/"+test.RunID+"/finish" {
 			if payload.Result == nil || payload.Result.Status != runlog.Succeeded || string(payload.Result.Output) != `"test"` {
 				t.Errorf("bad result: %+v", payload.Result)
@@ -106,6 +110,7 @@ func TestWorkerCancelsExecutionOnLeaseLoss(t *testing.T) {
 			finish = true
 			w.WriteHeader(http.StatusNoContent)
 		default:
+			writeTestStart(w, time.Now().Add(time.Second), time.Now().Add(leaseDuration))
 			w.WriteHeader(http.StatusNoContent)
 		}
 	})
@@ -124,6 +129,91 @@ func TestWorkerCancelsExecutionOnLeaseLoss(t *testing.T) {
 	defer mu.Unlock()
 	if finish {
 		t.Error("worker tried to finish after losing its lease")
+	}
+}
+
+func writeTestStart(w http.ResponseWriter, deadline, lease time.Time) {
+	w.Header().Set(runlog.StartDeadlineHeader, deadline.Format(time.RFC3339Nano))
+	w.Header().Set(runlog.StartLeaseHeader, lease.Format(time.RFC3339Nano))
+}
+
+func TestWorkerRetriesAStartWithLostConfirmation(t *testing.T) {
+	test := testJob(t)
+	deadline := time.Now().Add(10 * time.Second)
+	lease := time.Now().Add(leaseDuration)
+	starts := 0
+	client := testCoreClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/runner/"+test.RunID+"/start" {
+			var request attemptRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.AttemptID != test.AttemptID {
+				t.Errorf("invalid start: %v (%v)", request, err)
+			}
+			starts++
+			writeTestStart(w, deadline, lease)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	transport := client.client.Transport
+	client.client.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
+		response, err := transport.RoundTrip(req)
+		if starts == 1 && req.URL.Path == "/internal/runner/"+test.RunID+"/start" {
+			_ = response.Body.Close()
+			return nil, io.ErrUnexpectedEOF
+		}
+		return response, err
+	})
+	launches := 0
+	service := worker{core: client, heartbeatInterval: time.Hour,
+		sandbox: testSandbox(func(ctx context.Context, got job, _ broker) runlog.Result {
+			launches++
+			if got.AttemptID != test.AttemptID || starts != 2 {
+				t.Errorf("execution began without confirmation of the original attempt")
+			}
+			acknowledged, ok := ctx.Deadline()
+			if !ok || !acknowledged.Equal(deadline) {
+				t.Errorf("execution deadline = %s, want %s", acknowledged, deadline)
+			}
+			return runlog.Result{Status: runlog.Succeeded, Output: got.Input}
+		})}
+	service.process(t.Context(), test)
+	if starts != 2 || launches != 1 {
+		t.Fatalf("start requests = %d, sandbox launches = %d", starts, launches)
+	}
+}
+
+func TestWorkerDoesNotLaunchWithoutLiveStartConfirmation(t *testing.T) {
+	for _, name := range []string{"forbidden", "missing deadline", "expired deadline", "expired lease"} {
+		t.Run(name, func(t *testing.T) {
+			test := testJob(t)
+			starts := 0
+			client := testCoreClient(t, func(w http.ResponseWriter, r *http.Request) {
+				starts++
+				if r.URL.Path != "/internal/runner/"+test.RunID+"/start" {
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+				later := time.Now().Add(time.Minute)
+				earlier := time.Now().Add(-time.Second)
+				switch name {
+				case "forbidden":
+					w.WriteHeader(http.StatusForbidden)
+					return
+				case "expired deadline":
+					writeTestStart(w, earlier, later)
+				case "expired lease":
+					writeTestStart(w, later, earlier)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			service := worker{core: client, heartbeatInterval: time.Hour,
+				sandbox: testSandbox(func(context.Context, job, broker) runlog.Result {
+					t.Fatal("sandbox launched without a valid start confirmation")
+					return runlog.Result{}
+				})}
+			service.process(t.Context(), test)
+			if starts != 1 {
+				t.Errorf("start requests = %d, want 1", starts)
+			}
+		})
 	}
 }
 

@@ -272,7 +272,12 @@ func validAttempt(w http.ResponseWriter, id, attemptID string) bool {
 
 func (a api) startRun(w http.ResponseWriter, r *http.Request) {
 	if request, ok := decodeAttempt(w, r); ok {
-		workerOutcome(w, a.store.Start(r.Context(), r.PathValue("id"), request.AttemptID))
+		timing, err := a.store.Start(r.Context(), r.PathValue("id"), request.AttemptID)
+		if err == nil {
+			w.Header().Set(runlog.StartDeadlineHeader, timing.DeadlineAt.UTC().Format(time.RFC3339Nano))
+			w.Header().Set(runlog.StartLeaseHeader, timing.LeaseExpiresAt.UTC().Format(time.RFC3339Nano))
+		}
+		workerOutcome(w, err)
 	}
 }
 

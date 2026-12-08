@@ -139,6 +139,53 @@ func (c *coreClient) claim(ctx context.Context) (*job, error) {
 	return &job, nil
 }
 
+func (c *coreClient) start(ctx context.Context, job job) (runlog.StartTiming, error) {
+	ctx, cancel := context.WithDeadline(ctx, job.LeaseExpiresAt)
+	defer cancel()
+	delay := 100 * time.Millisecond
+	for {
+		if err := ctx.Err(); err != nil {
+			return runlog.StartTiming{}, err
+		}
+		timing, retry, err := c.sendStart(ctx, job)
+		if !retry {
+			return timing, err
+		}
+		if time.Until(job.LeaseExpiresAt) <= delay || !wait(ctx, delay) {
+			return runlog.StartTiming{}, err
+		}
+		delay = min(2*delay, time.Second)
+	}
+}
+
+func (c *coreClient) sendStart(ctx context.Context, job job) (runlog.StartTiming, bool, error) {
+	requestCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	resp, err := c.post(requestCtx, job.RunID+"/start", attemptRequest{AttemptID: job.AttemptID})
+	if err != nil {
+		// Once the request has been sent, EOFs, stream resets and other
+		// transport errors can hide a committed start. Replay the same attempt.
+		var transport *url.Error
+		return runlog.StartTiming{}, errors.As(err, &transport) && ctx.Err() == nil, err
+	}
+	defer resp.Body.Close()
+	status := resp.StatusCode
+	if status != http.StatusNoContent {
+		retry := status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
+			(status >= 500 && status < 600)
+		return runlog.StartTiming{}, retry, coreStatusError(status)
+	}
+	deadline, deadlineErr := time.Parse(time.RFC3339Nano, resp.Header.Get(runlog.StartDeadlineHeader))
+	lease, leaseErr := time.Parse(time.RFC3339Nano, resp.Header.Get(runlog.StartLeaseHeader))
+	if deadlineErr != nil || leaseErr != nil || deadline.IsZero() || lease.IsZero() {
+		return runlog.StartTiming{}, false, errors.New("Core returned invalid Runner start timing")
+	}
+	if err := ctx.Err(); err != nil {
+		return runlog.StartTiming{}, false, err
+	}
+	return runlog.StartTiming{DeadlineAt: deadline, LeaseExpiresAt: lease}, false, nil
+}
+
 func (c *coreClient) update(ctx context.Context, job job, action string, result *runlog.Result) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()

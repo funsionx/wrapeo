@@ -131,11 +131,55 @@ func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 		}
 		return decode[job](t, raw)
 	}
+	start := func(runID, attemptID string) (int, runlog.StartTiming, error) {
+		body := fmt.Appendf(nil, `{"attempt_id":%q}`, attemptID)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, runner+"/"+runID+"/start", bytes.NewReader(body))
+		if err != nil {
+			return 0, runlog.StartTiming{}, err
+		}
+		req.Header.Set("Authorization", "Bearer "+worker)
+		req.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, runlog.StartTiming{}, err
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			return response.StatusCode, runlog.StartTiming{}, nil
+		}
+		deadline, err := time.Parse(time.RFC3339Nano, response.Header.Get(runlog.StartDeadlineHeader))
+		if err != nil {
+			return response.StatusCode, runlog.StartTiming{}, err
+		}
+		lease, err := time.Parse(time.RFC3339Nano, response.Header.Get(runlog.StartLeaseHeader))
+		return response.StatusCode, runlog.StartTiming{DeadlineAt: deadline, LeaseExpiresAt: lease}, err
+	}
+	assertStart := func(runID, attemptID string, expectedStatus int) runlog.StartTiming {
+		t.Helper()
+		status, timing, err := start(runID, attemptID)
+		if err != nil || status != expectedStatus {
+			t.Fatalf("start for %s returned HTTP %d: %v", runID, status, err)
+		}
+		return timing
+	}
+
 	firstClaim := claim()
 	if firstClaim.ID != id || firstClaim.Attempt == "" {
 		t.Fatalf("wrong job: %+v", firstClaim)
 	}
-	requireResponse(t, http.MethodPost, runner+"/"+id+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, firstClaim.Attempt), http.StatusNoContent)
+	timing := assertStart(id, firstClaim.Attempt, http.StatusNoContent)
+	replayed := assertStart(id, firstClaim.Attempt, http.StatusNoContent)
+	assertStart(id, "6b5994ac-6bc1-447c-894c-9a9b814f1010", http.StatusConflict)
+	var persisted runlog.StartTiming
+	if err := db.QueryRow(t.Context(), `SELECT r.deadline_at,j.lease_expires_at FROM runs r
+		JOIN run_jobs j ON j.run_id=r.id WHERE r.id=$1`, id).Scan(&persisted.DeadlineAt, &persisted.LeaseExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	for _, actual := range []runlog.StartTiming{timing, replayed} {
+		if !actual.DeadlineAt.Equal(persisted.DeadlineAt) || !actual.LeaseExpiresAt.Equal(persisted.LeaseExpiresAt) {
+			t.Fatalf("start timing = %+v, persisted %+v", actual, persisted)
+		}
+	}
 	requireResponse(t, http.MethodPost, runner+"/"+id+"/heartbeat", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, firstClaim.Attempt), http.StatusNoContent)
 	requireResponse(t, http.MethodPost, runner+"/"+id+"/request", worker, fmt.Appendf(nil, `{"attempt_id":%q,"operation":"unapproved"}`, firstClaim.Attempt), http.StatusForbidden)
 	finish := fmt.Appendf(nil, `{"attempt_id":%q,"result":{"status":"succeeded","output":{"count":3}}}`, firstClaim.Attempt)
@@ -172,7 +216,19 @@ func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 	const revokedID = "776d1327-8732-49e9-960c-3a4cf4ae4d7d"
 	requireResponse(t, http.MethodPost, submit, first.Token, bytes.Replace(body, []byte(id), []byte(revokedID), 1), http.StatusAccepted)
 	revoked := claim()
+	const runningRevokedID = "719671e3-48ae-469b-8b2f-70062c5a02cd"
+	requireResponse(t, http.MethodPost, submit, first.Token, bytes.Replace(body, []byte(id), []byte(runningRevokedID), 1), http.StatusAccepted)
+	runningRevoked := claim()
+	revokedTiming := assertStart(runningRevoked.ID, runningRevoked.Attempt, http.StatusNoContent)
 	requireResponse(t, http.MethodDelete, grant(first), manager, nil, http.StatusNoContent)
+	assertStart(runningRevoked.ID, runningRevoked.Attempt, http.StatusForbidden)
+	var runningStatus string
+	var unchangedLease time.Time
+	err = db.QueryRow(t.Context(), `SELECT r.status,j.lease_expires_at FROM runs r
+		JOIN run_jobs j ON j.run_id=r.id WHERE r.id=$1`, runningRevokedID).Scan(&runningStatus, &unchangedLease)
+	if err != nil || runningStatus != runlog.Running || !unchangedLease.Equal(revokedTiming.LeaseExpiresAt) {
+		t.Fatalf("revoked replay changed the running attempt: %s %s (%v)", runningStatus, unchangedLease, err)
+	}
 	requireResponse(t, http.MethodPost, runner+"/"+revoked.ID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, revoked.Attempt), http.StatusForbidden)
 	requireResponse(t, http.MethodGet, core+"/v1/runs/"+revoked.ID, first.Token, nil, http.StatusNotFound)
 	requireResponse(t, http.MethodPut, secretPath, session.Session, setSecret, http.StatusNotFound)
@@ -207,9 +263,72 @@ func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 		t.Fatal("thin CLI did not receive its result")
 	}
 
+	const expiringID = "a2d0bfa1-4331-401a-948d-c70c959f5948"
+	publicSubmit := core + "/v1/procedures/server-hello/runs"
+	requireResponse(t, http.MethodPost, publicSubmit, token, fmt.Appendf(nil, `{"run_id":%q,"input":1}`, expiringID), http.StatusAccepted)
+	expiring := claim()
+	var expires time.Time
+	err = db.QueryRow(t.Context(), `UPDATE run_jobs SET lease_expires_at=statement_timestamp()+interval '1 second'
+		WHERE run_id=$1 RETURNING lease_expires_at`, expiringID).Scan(&expires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(t.Context())
+	var lockPID int
+	if err := lock.QueryRow(t.Context(), "SELECT pg_backend_pid() FROM run_jobs WHERE run_id=$1 FOR UPDATE", expiringID).Scan(&lockPID); err != nil {
+		t.Fatal(err)
+	}
+	type startResult struct {
+		status int
+		err    error
+	}
+	startedAfterLock := make(chan startResult, 1)
+	go func() {
+		status, _, err := start(expiring.ID, expiring.Attempt)
+		startedAfterLock <- startResult{status, err}
+	}()
+	for {
+		var blocked bool
+		err := db.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)))`, lockPID).Scan(&blocked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		if time.Now().After(expires) {
+			t.Fatal("start did not wait for the attempt lock before the lease expired")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(time.Until(expires) + 10*time.Millisecond)
+	if err := lock.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case response := <-startedAfterLock:
+		if response.err != nil || response.status != http.StatusConflict {
+			t.Fatalf("start after waiting out the lease: HTTP %d (%v)", response.status, response.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("start did not return after releasing the attempt lock")
+	}
+	assertStart(expiring.ID, expiring.Attempt, http.StatusConflict)
+	if _, err := db.Exec(t.Context(), "DELETE FROM run_jobs WHERE run_id=$1", expiringID); err != nil {
+		t.Fatal(err)
+	}
+	tag, err := db.Exec(t.Context(), "DELETE FROM runs WHERE id=$1 AND started_at IS NULL", expiringID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("the expired attempt changed execution state: %v (%v)", tag, err)
+	}
+
 	const claimedOnlyID = "8af899f3-d125-42de-ada8-ebe4ad18d117"
 	const startedID = "2b8a050e-095d-41c9-9732-058667a82fa8"
-	publicSubmit := core + "/v1/procedures/server-hello/runs"
 	requireResponse(t, http.MethodPost, publicSubmit, token, fmt.Appendf(nil, `{"run_id":%q,"input":1}`, startedID), http.StatusAccepted)
 	started := claim()
 	requireResponse(t, http.MethodPost, runner+"/"+started.ID+"/start", worker, fmt.Appendf(nil, `{"attempt_id":%q}`, started.Attempt), http.StatusNoContent)

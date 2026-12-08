@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -52,17 +53,15 @@ func (w worker) run(ctx context.Context, ready func() bool) {
 }
 
 func (w worker) process(ctx context.Context, job job) {
-	if time.Now().After(job.LeaseExpiresAt) {
-		return
-	}
-	claimed, cancelClaim := context.WithDeadline(ctx, job.LeaseExpiresAt)
-	startSent := time.Now()
-	err := w.core.update(claimed, job, "start", nil)
-	cancelClaim()
+	timing, err := w.core.start(ctx, job)
 	if err != nil {
-		if !refused(err) && ctx.Err() == nil {
+		if !refused(err) && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			slog.Warn("Runner start failed", "run_id", job.RunID, "error", err)
 		}
+		return
+	}
+	now := time.Now()
+	if !now.Before(timing.DeadlineAt) || !now.Before(timing.LeaseExpiresAt) {
 		return
 	}
 
@@ -71,13 +70,18 @@ func (w worker) process(ctx context.Context, job job) {
 	renew, stopRenew := context.WithCancel(held)
 	lastLease := make(chan time.Time, 1)
 	go func() {
-		lastLease <- w.renew(renew, job, startSent.Add(leaseDuration), release)
+		lastLease <- w.renew(renew, job, timing.LeaseExpiresAt, release)
 	}()
 
 	result := validateJob(job)
 	if result == nil {
-		timeout := time.Duration(job.TimeoutMS) * time.Millisecond
-		run, cancel := context.WithDeadline(held, startSent.Add(timeout))
+		run, cancel := context.WithDeadline(held, timing.DeadlineAt)
+		if run.Err() != nil || !time.Now().Before(timing.LeaseExpiresAt) {
+			cancel()
+			stopRenew()
+			<-lastLease
+			return
+		}
 		resultValue := w.sandbox.execute(run, job, func(ctx context.Context, request outboundRequest) (outboundResponse, error) {
 			return w.core.request(ctx, job, request)
 		})

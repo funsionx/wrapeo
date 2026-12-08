@@ -196,7 +196,6 @@ type attempt struct {
 	status    string
 	valid     bool
 	permitted bool
-	timeout   int64
 	manifest  json.RawMessage
 	output    json.RawMessage
 	failure   *runlog.Error
@@ -210,42 +209,80 @@ func lockAttempt(ctx context.Context, tx pgx.Tx, id, attemptID string) (attempt,
                ELSE r.deadline_at > statement_timestamp() END,
       COALESCE(j.lease_expires_at > statement_timestamp() AND r.deadline_at <= statement_timestamp()
          AND r.deadline_at + interval '10 seconds' > statement_timestamp(), false),
-      `+authorizeRun+`, j.timeout_ms,v.manifest,r.output_json,r.error
+      `+authorizeRun+`, v.manifest,r.output_json,r.error
   FROM run_jobs j JOIN runs r ON r.id=j.run_id JOIN procedure_versions v ON v.id=r.version_id
   JOIN procedures p ON p.id=v.procedure_id
   WHERE r.id=$1 AND j.attempt_id=$2 FOR UPDATE OF j,r`, id, attemptID).
-		Scan(&row.status, &row.valid, &row.timedOut, &row.permitted, &row.timeout, &row.manifest, &row.output, &row.failure)
+		Scan(&row.status, &row.valid, &row.timedOut, &row.permitted, &row.manifest, &row.output, &row.failure)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrAttemptLost
 	}
 	return row, err
 }
 
-func (s Store) Start(ctx context.Context, id, attemptID string) error {
+func (s Store) Start(ctx context.Context, id, attemptID string) (runlog.StartTiming, error) {
+	var timing runlog.StartTiming
 	var denied bool
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		row, err := lockAttempt(ctx, tx, id, attemptID)
+	err := pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// Check deadlines and authorization in a fresh statement after securing
+		// the rows. A wait for the attempt lock can outlast the original lease.
+		var locked int
+		err := tx.QueryRow(ctx, `
+  SELECT 1 FROM run_jobs j JOIN runs r ON r.id=j.run_id
+  WHERE r.id=$1 AND j.attempt_id=$2 AND j.finished_at IS NULL
+  FOR UPDATE OF j, r`, id, attemptID).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAttemptLost
+		}
 		if err != nil {
 			return err
 		}
-		if !row.valid || row.status != runlog.Queued {
+
+		var state string
+		var permitted bool
+		var deadline *time.Time
+		err = tx.QueryRow(ctx, `
+  WITH candidate AS MATERIALIZED (
+   SELECT r.id, r.status, r.deadline_at, j.lease_expires_at, j.timeout_ms, `+authorizeRun+` AS permitted
+   FROM run_jobs j JOIN runs r ON r.id=j.run_id JOIN procedure_versions v ON v.id=r.version_id
+   JOIN procedures p ON p.id=v.procedure_id
+   WHERE r.id=$1 AND j.attempt_id=$2 AND j.lease_expires_at > statement_timestamp() AND (
+       (r.status='queued' AND j.queue_deadline > statement_timestamp()) OR
+       (r.status='running' AND r.deadline_at > statement_timestamp())
+   )
+  ), started AS (
+   UPDATE runs r SET status='running', started_at=statement_timestamp(),
+     deadline_at=statement_timestamp()+c.timeout_ms*interval '1 millisecond'
+   FROM candidate c WHERE r.id=c.id AND c.status='queued' AND c.permitted
+   RETURNING r.id, r.deadline_at
+  ), renewed AS (
+   UPDATE run_jobs j SET lease_expires_at=statement_timestamp()+`+queueLease+`
+   FROM started s WHERE j.run_id=s.id RETURNING j.lease_expires_at
+  )
+  SELECT c.status, c.permitted, COALESCE(s.deadline_at,c.deadline_at),
+         COALESCE(n.lease_expires_at,c.lease_expires_at)
+  FROM candidate c LEFT JOIN started s ON true LEFT JOIN renewed n ON true`, id, attemptID).
+			Scan(&state, &permitted, &deadline, &timing.LeaseExpiresAt)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrAttemptLost
 		}
-		if !row.permitted {
+		if err != nil {
+			return err
+		}
+		if !permitted {
+			if state == runlog.Running {
+				return ErrDeniedRun
+			}
 			denied = true
 			return saveOutcome(ctx, tx, id, runlog.Result{Status: runlog.Failed, Error: &runlog.Error{Code: "access_revoked", Message: ErrDeniedRun.Error()}})
 		}
-		if _, err = tx.Exec(ctx, `UPDATE runs SET status='running',started_at=statement_timestamp(),
-      deadline_at=statement_timestamp()+$2::integer*interval '1 millisecond' WHERE id=$1`, id, row.timeout); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE run_jobs SET lease_expires_at=statement_timestamp()+`+queueLease+` WHERE run_id=$1`, id)
-		return err
+		timing.DeadlineAt = *deadline
+		return nil
 	})
 	if err == nil && denied {
-		return ErrDeniedRun
+		err = ErrDeniedRun
 	}
-	return err
+	return timing, err
 }
 
 func (s Store) Heartbeat(ctx context.Context, id, attemptID string) error {
