@@ -16,11 +16,15 @@ bundle="wrapeo-company-$revision"
 mkdir "$staging/$bundle"
 cp deploy/company/{compose.yaml,compose.core.yaml,compose.external.yaml,compose.analytics.yaml,compose.runner.yaml,compose.runner-base.yaml,runner-seccomp.json,runner-seccomp.LICENSE,.env.example,README.md,init-env.sh,init-runner.sh,provision-analytics.sh,analytics-role.sql} "$staging/$bundle/"
 cp compose.hybrid.yaml LICENSE "$staging/$bundle/"
-printf '\nWRAPEO_CORE_IMAGE=%s\n' "$core_image" >> "$staging/$bundle/.env.example"
 [[ $runner_image =~ ^[a-zA-Z0-9][a-zA-Z0-9./_:@-]*$ ]]
-printf 'WRAPEO_RUNNER_IMAGE=%s\n' "$runner_image" >> "$staging/$bundle/.env.example"
-if [[ -n $analytics_image ]]; then
-    [[ $analytics_image =~ ^[a-zA-Z0-9][a-zA-Z0-9./_:@-]*$ ]]
-    printf 'WRAPEO_ANALYTICS_IMAGE=%s\n' "$analytics_image" >> "$staging/$bundle/.env.example"
-fi
+{
+    printf 'WRAPEO_CORE_IMAGE=%s\n' "$core_image"
+    printf 'WRAPEO_RUNNER_IMAGE=%s\n' "$runner_image"
+    if [[ -n $analytics_image ]]; then
+        [[ $analytics_image =~ ^[a-zA-Z0-9][a-zA-Z0-9./_:@-]*$ ]]
+        printf 'WRAPEO_ANALYTICS_IMAGE=%s\n' "$analytics_image"
+    fi
+} > "$staging/$bundle/release-images.env"
+printf '\n' >> "$staging/$bundle/.env.example"
+cat "$staging/$bundle/release-images.env" >> "$staging/$bundle/.env.example"
 COPYFILE_DISABLE=1 tar -czf "$output/$bundle.tar.gz" -C "$staging" "$bundle"

@@ -14,7 +14,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def smoke(cli, username):
+def smoke(cli, username, history_run):
     origin = os.environ["WRAPEO_ANALYTICS_ORIGIN"]
     opener = build_opener(NoRedirect())
     run = json.loads(subprocess.check_output([cli, "runs", "hello", "--limit", "1"], timeout=15))["runs"][0]
@@ -75,6 +75,12 @@ def smoke(cli, username):
         require(body.lower().startswith(b"<!doctype html>") and expected in body and "no-store" in headers.get("Cache-Control", ""),
                 f"{path}: expected server-rendered data with private caching disabled")
 
+    if history_run:
+        path = f"/runs/{history_run}"
+        body, _ = request(path, 200, cookie=session_cookie)
+        require(b"upgrade-account" in body and b"42" in body,
+                f"{path}: the old credentialed run or its provider result did not survive")
+
     request("/sign-out", 403, form={}, from_origin="https://example.invalid", cookie=session_cookie)
     request(run_path, 200, cookie=session_cookie)
     request("/sign-out", 303, form={}, from_origin=origin, cookie=session_cookie)
@@ -86,5 +92,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True)
     parser.add_argument("--username", default="smoke-admin")
+    parser.add_argument("--history-run")
     args = parser.parse_args()
-    smoke(args.cli, args.username)
+    smoke(args.cli, args.username, args.history_run)

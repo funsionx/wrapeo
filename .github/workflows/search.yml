@@ -61,6 +61,7 @@ jobs:
       WRAPEO_TOKEN: wrapeo-smoke-token
       WRAPEO_POSTGRES_PASSWORD: wrapeo-smoke-db
       WRAPEO_REVISION: ${{ github.sha }}
+      WRAPEO_AGENT_ADMIN_TOKEN: wrapeo-smoke-agent-admin
       WRAPEO_ANALYTICS_ORIGIN: http://127.0.0.1:3000
       WRAPEO_ANALYTICS_DB_PASSWORD: wrapeo-smoke-analytics-db
       WRAPEO_ANALYTICS_DATABASE_URL: postgres://wrapeo_analytics:wrapeo-smoke-analytics-db@postgres:5432/wrapeo?sslmode=disable
@@ -98,7 +99,7 @@ jobs:
       - name: Start a fresh Compose installation
         run: |
           company=$(dirname "$COMPANY_COMPOSE")
-          sh "$company/init-runner.sh" "$company/.secrets"
+          sh "$company/init-env.sh"
           docker compose -f "$COMPANY_COMPOSE" up --wait --wait-timeout 90
       - name: Validate OpenAPI and exercise the release CLI
         run: |
@@ -120,6 +121,10 @@ jobs:
           chmod 0444 "$company/.secrets/analytics-admins.json"
           docker compose -f "$COMPANY_COMPOSE" -f "$company/compose.analytics.yaml" up -d --wait --wait-timeout 60
           python scripts/smoke-analytics.py --cli bin/wrapeo
+      - name: Exercise company upgrade and hybrid database restore
+        run: |
+          python scripts/smoke-company-upgrade.py --cli bin/wrapeo \
+            --company "$(dirname "$COMPANY_COMPOSE")" --revision "$WRAPEO_REVISION"
       - name: Save the tested images and archive checksums
         shell: bash
         run: |

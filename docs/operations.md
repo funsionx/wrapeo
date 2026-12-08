@@ -134,13 +134,6 @@ Activation checks the expected active version before switching. Earlier runs ret
 
 The default is lexical search. Setting `WRAPEO_SEARCH_MODE=hybrid` adds semantic search. Core indexes active procedures in the background and returns lexical results while no vectors are ready or if the embeddings provider fails. An exact slug still ranks first.
 
-Run the Compose commands below with your installation's project name and environment file. Set these Compose options for the local project created by `make up`.
-
-```sh
-export COMPOSE_PROJECT_NAME=wrapeo-local
-export COMPOSE_ENV_FILES=.env.local
-```
-
 ### Configure an embeddings provider
 
 For local Ollama, start with `ollama pull bge-m3`. Set the model revision to the value from `ollama list` and update it when you change the model weights. The cosine threshold in this example is a starting point to test against your catalog.
@@ -168,43 +161,51 @@ Any provider with a compatible `POST /embeddings` endpoint can be configured. Se
 
 ### Start a fresh Compose installation
 
-Set `WRAPEO_TOKEN`, `WRAPEO_POSTGRES_PASSWORD`, and the model settings. Start PostgreSQL, enable the extension in the Wrapeo database, and then start Core.
+For a company package, follow [Add hybrid search](../deploy/company/README.md#add-hybrid-search). From the repository root, initialize the Runner credentials, set `WRAPEO_TOKEN`, `WRAPEO_POSTGRES_PASSWORD`, `WRAPEO_SEARCH_MODE=hybrid`, and the embeddings provider settings in `.env` or export them in the shell, then start PostgreSQL before Core and Runner.
 
 ```sh
+sh deploy/company/init-runner.sh .secrets
 docker compose -f compose.yaml -f compose.hybrid.yaml up -d --wait postgres
 docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
-  psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
-docker compose -f compose.yaml -f compose.hybrid.yaml up --build --wait core
+  psql -X -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+docker compose -f compose.yaml -f compose.hybrid.yaml up -d --build --wait
 ```
 
-To return to lexical search while keeping the same database, keep the override and change the search mode when restarting Core.
-
-```sh
-WRAPEO_SEARCH_MODE=lexical docker compose -f compose.yaml -f compose.hybrid.yaml up --wait core
-```
+If continuing an installation created with `make up`, use the original `-p` and `--env-file` options, plus that project's `WRAPEO_RUNNER_TOKEN_PATH`, `WRAPEO_SECRET_KEY_PATH`, and `WRAPEO_RUNNER_IMAGE`. Run `make -n up` to see the paths and options for your project. Preserve the existing credential files. To use lexical search with the hybrid database, keep the same overlays and set `WRAPEO_SEARCH_MODE=lexical` when recreating Core.
 
 ### Migrate an existing Compose installation
 
-Use the same project name and directory as the original installation. Stop Core, dump the database, and record the version IDs and digests. Restore into a fresh `hybrid-postgres-data` volume. The original `postgres-data` volume stays available.
+Keep the original project name, env files, mount paths, and credential material. Schedule a maintenance window, finish in-flight runs, and stop Core, Runner, and Analytics if enabled. Back up into a private directory. Use a fresh `hybrid-postgres-data` volume and keep the original `postgres-data` volume for rollback. The examples below use the base and hybrid files from the repository root or extracted company package. When using `deploy/company` from source, substitute `../../compose.hybrid.yaml`. Carry over any explicit project and environment options in every command. If Analytics is enabled, replace the first `docker compose` command below with `docker compose -f compose.yaml -f compose.analytics.yaml stop core runner analytics`. For a source installation using another Analytics overlay, use its original file and flags.
 
 ```sh
-docker compose stop core
-docker compose exec -T postgres pg_dump -U wrapeo -d wrapeo -Fc > wrapeo-before-hybrid.dump
+set -e
+umask 077
+backup=$(mktemp -d ./wrapeo-before-hybrid.XXXXXX)
+docker compose -f compose.yaml stop core runner
+docker compose -f compose.yaml exec -T postgres pg_dump -U wrapeo -d wrapeo -Fc > "$backup/database.dump"
 versions_sql='SELECT id, content_digest FROM procedure_versions ORDER BY id'
-docker compose exec -T postgres psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 \
-  -Atc "$versions_sql" > wrapeo-before-hybrid.versions
+runs_sql='SELECT id, version_id, status FROM runs ORDER BY id'
+docker compose -f compose.yaml exec -T postgres psql -X -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 \
+  -Atc "$versions_sql" -Atc "$runs_sql" > "$backup/before.history"
 docker compose -f compose.yaml -f compose.hybrid.yaml up -d --wait postgres
 docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
-  psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
+  psql -X -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector'
 docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
-  pg_restore -U wrapeo -d wrapeo --exit-on-error --no-owner < wrapeo-before-hybrid.dump
+  pg_restore -U wrapeo -d wrapeo --no-owner --no-acl --single-transaction < "$backup/database.dump"
 docker compose -f compose.yaml -f compose.hybrid.yaml exec -T postgres \
-  psql -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 \
-  -Atc "$versions_sql" > wrapeo-after-hybrid.versions
-diff -u wrapeo-before-hybrid.versions wrapeo-after-hybrid.versions
+  psql -X -U wrapeo -d wrapeo -v ON_ERROR_STOP=1 \
+  -Atc "$versions_sql" -Atc "$runs_sql" > "$backup/after.history"
+diff -u "$backup/before.history" "$backup/after.history"
 ```
 
-After the comparison succeeds, set the model configuration and run `docker compose -f compose.yaml -f compose.hybrid.yaml up --build --wait core`. The worker queues existing active versions for indexing.
+PostgreSQL roles are cluster-wide, so a database dump does not contain the Analytics login. The restore also skips source grants and revocations. Before reopening access, have the DBA reapply the source database’s ownership, default privileges, and grants and revocations, including restrictions on `PUBLIC` at the database and schema levels. For example, if the original database revoked `CONNECT` from `PUBLIC`, repeat `REVOKE CONNECT ON DATABASE wrapeo FROM PUBLIC;` and grant `CONNECT` to the required logins. Review object-level grants as well. For Analytics, use the existing dedicated login name and credentials from the configured DSN. Supply its password to `psql` through `WRAPEO_ANALYTICS_DB_PASSWORD` as described in the [company guide](../deploy/company/README.md#add-the-analytics-dashboard).
+
+- Bundled PostgreSQL with the default reader uses `sh ./provision-analytics.sh -f compose.yaml -f compose.hybrid.yaml` from the extracted company directory. For a source checkout, use `sh deploy/company/provision-analytics.sh -f compose.yaml -f compose.hybrid.yaml` from the repository root. The script provisions `wrapeo_analytics` in `public`.
+- For managed PostgreSQL or a custom login or schema, have the DBA run `deploy/company/analytics-role.sql` in the restored database with `psql -X -v wrapeo_schema=YOUR_SCHEMA -v wrapeo_reader=YOUR_ROLE -f deploy/company/analytics-role.sql`. In an extracted package the file is `analytics-role.sql`. Use a login dedicated to this installation in that cluster. Restore as the application role or have the DBA arrange the required ownership for Core migrations.
+
+Confirm with the Analytics login that it can read `analytics_procedures_v1`, `analytics_versions_v1`, and `analytics_runs_v1`, and that its effective privileges do not allow reading or writing base tables or creating objects in the Wrapeo schema. Review `PUBLIC` grants and any role memberships if these checks fail. The role script grants database `CONNECT`, schema `USAGE`, and `SELECT` on those three views, and configures the search path and read-only transaction default. Remove the password from your shell once provisioning finishes.
+
+Set the embeddings configuration and run `docker compose -f compose.yaml -f compose.hybrid.yaml up -d --wait` using the same options. Add `--build` for the source stack and append the Analytics overlay if enabled. Core queues existing active versions for indexing. Run an existing credentialed procedure without replacing its credential, and check its result and the restored history in Analytics if enabled. For rollback, stop the hybrid services and bring up the original Compose selection with the original volume and credentials. Writes accepted after cutover live in the hybrid database, so reconcile them before reverting.
 
 ### Use an external PostgreSQL database
 
@@ -224,7 +225,7 @@ CREATE SCHEMA wrapeo_app AUTHORIZATION wrapeo_app;
 ALTER ROLE wrapeo_app IN DATABASE wrapeo SET search_path = wrapeo_app, public;
 ```
 
-Set `WRAPEO_TOKEN`, `WRAPEO_SEARCH_MODE=hybrid`, the model settings, and your TLS-enabled `WRAPEO_DATABASE_URL` in `.env.wrapeo-core`. If the database uses a private CA, mount its certificate in the container and set `sslrootcert` in the DSN.
+For server execution with managed PostgreSQL, use the [company external Compose stack](../deploy/company/README.md#use-a-company-managed-postgresql-database) with hybrid and embeddings settings. The standalone Core below serves search and catalog operations. `wrapeo run` requires Runner. Set `WRAPEO_TOKEN`, `WRAPEO_SEARCH_MODE=hybrid`, the model settings, and your TLS-enabled `WRAPEO_DATABASE_URL` in `.env.wrapeo-core`. If the database uses a private CA, mount its certificate in the container and set `sslrootcert` in the DSN.
 
 ```sh
 docker build -f packages/core/Dockerfile -t wrapeo-core:local .
