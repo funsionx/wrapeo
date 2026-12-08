@@ -26,6 +26,7 @@ const (
 )
 
 var errNoCredential = errors.New("set WRAPEO_TOKEN to the installation token or run wrapeo auth login --url URL")
+var errInvalidAuthProfile = errors.New("invalid Wrapeo auth profile")
 
 const keyringUnavailable = "OS keychain unavailable. Set WRAPEO_URL and WRAPEO_TOKEN in your environment"
 
@@ -71,13 +72,13 @@ func (s authStore) load() (authProfile, error) {
 		return profile, errors.New("unable to read the Wrapeo auth profile")
 	}
 	if json.Unmarshal(data, &profile) != nil {
-		return profile, errors.New("invalid Wrapeo auth profile")
+		return authProfile{}, errInvalidAuthProfile
 	}
 	parsed, err := parseCoreURL(profile.URL, true)
 	if err != nil || parsed.String() != profile.URL ||
 		!((profile.Source == sourceKeychain && profile.Key != "" && profile.Fingerprint == "") ||
 			(profile.Source == sourceEnv && profile.Key == "")) {
-		return authProfile{}, errors.New("invalid Wrapeo auth profile")
+		return authProfile{}, errInvalidAuthProfile
 	}
 	return profile, nil
 }
@@ -130,10 +131,10 @@ func (s authStore) logout(ctx context.Context) error {
 	}
 	defer lock.Close()
 	profile, err := s.load()
-	if err != nil {
+	if err != nil && !errors.Is(err, errInvalidAuthProfile) {
 		return err
 	}
-	if profile.Source == "" {
+	if profile.Source == "" && err == nil {
 		return nil
 	}
 	if profile.Source == sourceKeychain {

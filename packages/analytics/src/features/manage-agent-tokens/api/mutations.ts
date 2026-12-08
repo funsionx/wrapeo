@@ -1,4 +1,5 @@
 import {
+  clearedTokens,
   issuedToken,
   revokedToken,
   type TokenError,
@@ -16,14 +17,15 @@ const errors: Record<TokenError, string> = {
 
 async function mutate<T>(
   method: 'POST' | 'DELETE',
-  body: TokenIssue | { id: string },
+  body: TokenIssue | { id: string } | undefined,
   parse: (value: unknown) => T | null,
+  path = '/agent-tokens',
 ): Promise<{ data: T } | { error: string }> {
   try {
-    const response = await fetch('/agent-tokens', {
+    const response = await fetch(path, {
       method,
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: body && { 'Content-Type': 'application/json' },
       cache: 'no-store',
       redirect: 'error',
       body: JSON.stringify(body),
@@ -50,4 +52,8 @@ export function createToken(input: TokenIssue) {
 
 export function revokeToken(id: string) {
   return mutate('DELETE', { id }, revokedToken)
+}
+
+export function clearRevokedTokens() {
+  return mutate('DELETE', undefined, clearedTokens, '/api/revoked-agent-tokens')
 }

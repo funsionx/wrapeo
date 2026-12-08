@@ -133,6 +133,57 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/auth/agent-tokens/revoked:
+    delete:
+      operationId: archiveRevokedAgentTokens
+      summary: Clear revoked credentials from the issued token list
+      description: Keeps the original token identities for historical runs.
+      security:
+        - agentManagerToken: []
+      responses:
+        '200':
+          description: The number of revoked tokens cleared from the list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed]
+                properties:
+                  removed:
+                    type: integer
+                    minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/admin/procedures/{slug}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    delete:
+      operationId: deleteProcedure
+      summary: Remove a procedure from the catalog
+      description: Disables the procedure and deletes its stored credentials and grants. Historical runs remain available to administrators. The slug stays reserved.
+      security:
+        - agentManagerToken: []
+      responses:
+        '204':
+          description: The procedure was removed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ProcedureAccessNotFound'
+        '409':
+          description: An embedding request is in progress. Retry when indexing finishes.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /v1/auth/agent-tokens/{id}:
     parameters:
       - name: id
@@ -173,6 +224,153 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/auth/procedures/{slug}/access:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getProcedureAccess
+      summary: Read protection and a page of version grants
+      security:
+        - agentManagerToken: []
+      parameters:
+        - name: cursor
+          in: query
+          description: Opaque cursor returned by the previous page. Omit to read the current revision and first page.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The procedure's protection and grants for currently valid tokens.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [protected, protection_enabled, revision, grants]
+                properties:
+                  protected:
+                    type: boolean
+                  protection_enabled:
+                    type: boolean
+                  revision:
+                    type: integer
+                    minimum: 0
+                  next_cursor:
+                    type: string
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      required: [agent_token_id, agent_name, version_id]
+                      properties:
+                        agent_token_id:
+                          type: string
+                          format: uuid
+                        agent_name:
+                          type: string
+                        version_id:
+                          type: string
+                          format: uuid
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ProcedureAccessNotFound'
+        '409':
+          description: Access changed between pages. Read the first page again.
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: setProcedureProtection
+      summary: Control whether a procedure requires per-version grants
+      description: Turning protection off clears grants for versions without credential operations. Use the revision shown with the reviewed grants.
+      security:
+        - agentManagerToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcedureProtectionChange'
+      responses:
+        '200':
+          description: The updated protection state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcedureProtection'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ProcedureAccessNotFound'
+        '409':
+          description: Access changed since confirmation, or an embedding request is in progress.
+        '413':
+          description: The request exceeded 4 KiB.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/auth/procedures/{slug}/access/{version}/{token}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: version
+        in: path
+        required: true
+        description: The UUID of a version belonging to the procedure.
+        schema:
+          type: string
+          format: uuid
+      - name: token
+        in: path
+        required: true
+        description: The agent token metadata UUID.
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: grantProcedureAccess
+      summary: Grant a live agent token access to one protected version
+      description: The token needs catalog:read or runs:execute. A grant does not change token scopes. Repeating an existing grant succeeds.
+      security:
+        - agentManagerToken: []
+      responses:
+        '204':
+          description: The grant is in place.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ProcedureAccessNotFound'
+        '409':
+          description: Protection must be enabled before creating grants.
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: revokeProcedureAccess
+      summary: Remove the agent token's access to a protected procedure version
+      security:
+        - agentManagerToken: []
+      responses:
+        '204':
+          description: There is no grant for this version and token.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /v1/procedures:
     get:
       operationId: findProcedures
@@ -186,7 +384,8 @@ paths:
         Exact slugs bypass the embedding provider. An unavailable provider or unfinished
         indexing falls back to lexical search. The response format is the same in both modes.
         Returns at most 50 results, or an empty array when nothing matches.
-        Agent credentials require catalog:read.
+        Agent credentials require catalog:read. Protected procedures use lexical matching and appear
+        only when the token has a grant for the active version.
       parameters:
         - name: q
           in: query
@@ -220,7 +419,7 @@ paths:
     post:
       operationId: publishProcedureVersion
       summary: Publish a first version or a candidate for an existing procedure
-      description: The first version becomes active. With parent_version_id set, the parent must belong to the same slug and the new version is a candidate. Replaying the same package for the same parent returns the existing version. Agent credentials require versions:publish.
+      description: The first version becomes active. With parent_version_id set, the parent must belong to the same slug and the new version is a candidate. Replaying the same package for the same parent returns the existing version. Agent credentials require versions:publish and can publish only unprotected procedures.
       requestBody:
         required: true
         content:
@@ -301,7 +500,7 @@ paths:
     get:
       operationId: getProcedureVersion
       summary: Export a procedure package by active alias or version ID
-      description: Agent credentials require catalog:read.
+      description: Agent credentials require catalog:read and a version grant for protected procedures.
       responses:
         '200':
           description: The exported files and the concrete version identity.
@@ -336,7 +535,7 @@ paths:
     post:
       operationId: publishCandidateSource
       summary: Publish revised JavaScript against an existing version
-      description: Core copies the parent's manifest and publishes an inactive candidate under the same procedure. Replaying the same edit for the same parent returns the existing version. The optional candidate token is valid only on this operation. Agent credentials require versions:publish.
+      description: Core copies the parent's manifest and publishes an inactive candidate under the same procedure. Replaying the same edit for the same parent returns the existing version. The optional candidate token is valid only on this operation. Agent credentials require versions:publish and can publish only unprotected procedures.
       security:
         - installationToken: []
         - candidateToken: []
@@ -395,7 +594,7 @@ paths:
     put:
       operationId: activateProcedureVersion
       summary: Set the active version if the expected version is still active
-      description: Agent credentials require versions:activate.
+      description: Agent credentials require versions:activate and can activate only unprotected procedures.
       requestBody:
         required: true
         content:
@@ -428,11 +627,50 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/procedures/{slug}/runs:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: submitRun
+      summary: Queue a procedure for server execution
+      description: Core validates the input and pins the requested or active version before accepting a run. Replaying a matching request returns the current record and keeps the originally pinned version. Agent credentials require runs:execute and a grant for protected versions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunSubmission'
+      responses:
+        '202':
+          $ref: '#/components/responses/RunRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '409':
+          description: The request conflicts with an existing run, or the version needs approval or credential setup.
+        '413':
+          $ref: '#/components/responses/RunRequestTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidRunValue'
+        '429':
+          description: The caller's queue quota is full. Retry after the delay in Retry-After.
+        '503':
+          description: The Runner API is unavailable or the global queue is full.
+
   /v1/runs:
     get:
       operationId: listRuns
       summary: List journal entries across every version of a procedure
-      description: Results sort by started_at and then run_id, both descending. Use inspectRun to read the input and output of an entry. Agent credentials require runs:execute and see only their own runs.
+      description: Results sort by started_at and then run_id, both descending. Use inspectRun to read the input and output of an entry. Agent credentials require runs:execute and see only their own runs, with a matching version grant for protected procedures.
       parameters:
         - name: procedure
           in: query
@@ -475,8 +713,8 @@ paths:
           $ref: '#/components/responses/InternalError'
     post:
       operationId: registerRun
-      summary: Register a local run for a concrete procedure version
-      description: The input is validated against the version before creation. Replaying the same registration returns the current record with HTTP 200. Different registration data for the same run ID returns HTTP 409. Agent credentials require runs:execute and receive HTTP 404 if a run ID is owned by someone else.
+      summary: Register a legacy local run
+      description: Available during rollback only when the installation enables legacy execution. Use the procedure submission endpoint for server execution.
       requestBody:
         required: true
         content:
@@ -498,6 +736,8 @@ paths:
           $ref: '#/components/responses/RunNotFound'
         '409':
           $ref: '#/components/responses/RunConflict'
+        '410':
+          description: Legacy local registration is disabled. Upgrade the CLI.
         '413':
           $ref: '#/components/responses/RunRequestTooLarge'
         '422':
@@ -511,7 +751,7 @@ paths:
     get:
       operationId: inspectRun
       summary: Read the journal record of a run
-      description: An unfinished run past its deadline is reported as unknown with error code deadline_exceeded and no finished_at. A late result can complete it. Agent credentials require runs:execute and can only read runs they own.
+      description: A server run starts queued. Execution timestamps are present once it starts. An expired unfinished run is reported as unknown. Only Runner may complete a server run. Agent credentials require runs:execute and can only read runs they own, with a matching version grant for protected procedures.
       responses:
         '200':
           $ref: '#/components/responses/RunRecord'
@@ -531,8 +771,8 @@ paths:
       - $ref: '#/components/parameters/RunID'
     put:
       operationId: finishRun
-      summary: Record a final result for a registered run
-      description: An unfinished run accepts a result even after its deadline. A success is validated against the pinned version's output schema. Validation errors leave the run open for a corrected result. Replaying an identical recorded result returns the same record, including finished_at. Agent credentials require runs:execute and can only record results for runs they own.
+      summary: Record a final result for a registered local run
+      description: An unfinished run accepts a result even after its deadline. A success is validated against the pinned version's output schema. Validation errors leave the run open for a corrected result. Replaying an identical recorded result returns the same record, including finished_at. Agent credentials require runs:execute and can only record results for runs they own, with a matching version grant for protected procedures.
       requestBody:
         required: true
         content:
@@ -575,7 +815,7 @@ components:
     agentManagerToken:
       type: http
       scheme: bearer
-      description: Dedicated server credential configured through WRAPEO_AGENT_ADMIN_TOKEN solely for managing agent tokens.
+      description: Dedicated server credential configured through WRAPEO_AGENT_ADMIN_TOKEN for managing agent tokens and procedure grants.
   parameters:
     RunID:
       name: id
@@ -591,6 +831,29 @@ components:
       schema:
         $ref: '#/components/schemas/Slug'
   schemas:
+    ProcedureProtection:
+      type: object
+      additionalProperties: false
+      required: [protected]
+      properties:
+        protected:
+          type: boolean
+    ProcedureProtectionChange:
+      type: object
+      additionalProperties: false
+      required: [protected]
+      if:
+        properties:
+          protected:
+            const: false
+      then:
+        required: [expected_revision]
+      properties:
+        protected:
+          type: boolean
+        expected_revision:
+          type: integer
+          minimum: 0
     AgentScopes:
       type: array
       minItems: 1
@@ -621,6 +884,24 @@ components:
           format: date-time
     RunValue:
       description: A JSON value of at most 1 MiB, including on canonicalization. Strings cannot contain NUL, numbers must retain their value, and object keys must be unique.
+    RunSubmission:
+      type: object
+      additionalProperties: false
+      required: [run_id, input]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        input:
+          $ref: '#/components/schemas/RunValue'
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 300000
+          default: 30000
     RunRegistration:
       type: object
       additionalProperties: false
@@ -673,7 +954,7 @@ components:
               $ref: '#/components/schemas/RunError'
     RunSummary:
       type: object
-      required: [run_id, version_id, executor_kind, status, started_at, deadline_at]
+      required: [run_id, version_id, executor_kind, status]
       properties:
         run_id:
           type: string
@@ -682,11 +963,14 @@ components:
           type: string
           format: uuid
         executor_kind:
-          const: local
+          enum: [server, local, core-http]
         status:
-          enum: [running, succeeded, failed, unknown]
+          enum: [queued, running, succeeded, failed, unknown]
         error:
           $ref: '#/components/schemas/RunError'
+        queued_at:
+          type: string
+          format: date-time
         started_at:
           type: string
           format: date-time
@@ -744,6 +1028,17 @@ components:
         Exports use canonical form and preserve additional fields.
         Exports of older manifests that would lose precision retain the stored numeric values.
       required: [slug, description, format_version, runtime, input_schema, output_schema]
+      if:
+        properties:
+          runtime:
+            const: core-http-v1
+      then:
+        required: [connection]
+        properties:
+          connection:
+            $ref: '#/components/schemas/Slug'
+        not:
+          required: [required_env]
       properties:
         slug:
           $ref: '#/components/schemas/Slug'
@@ -754,11 +1049,37 @@ components:
           type: integer
           const: 1
         runtime:
-          const: node26-esm
+          enum: [node26-esm, core-http-v1]
         input_schema:
           $ref: '#/components/schemas/ProcedureSchema'
         output_schema:
           $ref: '#/components/schemas/ProcedureSchema'
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, url, secret, fields]
+            properties:
+              name:
+                type: string
+              url:
+                type: string
+                format: uri
+              secret:
+                type: string
+                pattern: '^\$[A-Z_][A-Z0-9_]{0,63}$'
+              query:
+                type: array
+                items:
+                  type: string
+              fields:
+                type: array
+                minItems: 1
+                items:
+                  type: string
         required_env:
           type: array
           uniqueItems: true
@@ -768,7 +1089,7 @@ components:
             pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
             not:
               anyOf:
-                - enum: [WRAPEO_TOKEN, WRAPEO_DATABASE_URL, WRAPEO_POSTGRES_PASSWORD, WRAPEO_CANDIDATE_TOKEN, WRAPEO_AGENT_ADMIN_TOKEN, WRAPEO_EMBEDDING_API_KEY, PGPASSWORD, POSTGRES_PASSWORD]
+                - enum: [WRAPEO_TOKEN, WRAPEO_DATABASE_URL, WRAPEO_POSTGRES_PASSWORD, WRAPEO_CANDIDATE_TOKEN, WRAPEO_AGENT_ADMIN_TOKEN, WRAPEO_EMBEDDING_API_KEY, WRAPEO_CONNECTIONS_FILE, WRAPEO_RUNNER_TOKEN, WRAPEO_RUNNER_TOKEN_FILE, WRAPEO_SECRET_KEY_FILE, PGPASSWORD, POSTGRES_PASSWORD]
                 - pattern: '^[Oo][Tt][Ee][Ll]_[Ee][Xx][Pp][Oo][Rr][Tt][Ee][Rr]_[Oo][Tt][Ll][Pp]_'
     ProcedureSchema:
       description: A self-contained JSON Schema. Draft 2020-12 is the default when $schema is absent.
@@ -848,7 +1169,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     RunConflict:
-      description: The run ID already has different registration data or a different recorded result.
+      description: The run ID already has different registration data or a different recorded result, or the Core connection is unavailable for this version.
       content:
         application/json:
           schema:
@@ -884,6 +1205,12 @@ components:
             $ref: '#/components/schemas/Error'
     Forbidden:
       description: The authenticated credential does not allow this operation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ProcedureAccessNotFound:
+      description: The procedure, specified version or eligible agent token is unavailable.
       content:
         application/json:
           schema:

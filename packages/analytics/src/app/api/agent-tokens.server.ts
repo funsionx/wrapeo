@@ -1,5 +1,6 @@
 import { currentUser, sameOrigin } from '@/features/admin-session/index.server'
 import {
+  archiveRevokedAgentTokens,
   issueAgentToken,
   revokeAgentToken,
   type TokenError,
@@ -26,12 +27,20 @@ function failed(error: TokenError, statusCode = status[error]) {
 
 export async function mutateAgentTokens(
   request: Request,
-  action: 'issue' | 'revoke',
+  action: 'issue' | 'revoke' | 'clear-revoked',
 ) {
   const username = currentUser()
   if (!username || !sameOrigin()) return failed('forbidden')
   const connection = agentAdminConnection(username)
   if (!connection) return failed('forbidden')
+  if (action === 'clear-revoked') {
+    const result = await archiveRevokedAgentTokens(connection)
+    return 'error' in result
+      ? failed(result.error)
+      : Response.json(result.data, {
+          headers: { 'Cache-Control': 'private, no-store' },
+        })
+  }
   if (
     request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !==
     'application/json'

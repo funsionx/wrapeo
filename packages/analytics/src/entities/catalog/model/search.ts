@@ -10,6 +10,7 @@ type RunInput = ProcedureInput & {
 }
 
 export const runStatuses = [
+  'queued',
   'running',
   'succeeded',
   'failed',

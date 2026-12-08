@@ -1,19 +1,19 @@
 # Operate Wrapeo
 
-A basic installation runs Core and PostgreSQL. The CLI connects to Core over HTTP and runs procedures on the client machine. [Agent quick start](../README.md#quick-start)
+A basic installation runs Core, PostgreSQL, and Runner. The CLI connects to Core over HTTP. Runner executes procedures on company infrastructure. [Agent quick start](../README.md#quick-start)
 
 For a company server, use the release Compose bundle. It supports bundled or company-managed PostgreSQL and an optional admin dashboard for procedures, versions, and run history. [Company installation](../deploy/company/README.md)
 
 ## Run Core locally
 
-Start the services and build the CLI from the repository root. Docker Compose and `openssl` are needed for startup, Go 1.27.1 for the CLI build, and Node.js 26 for running procedures.
+Start the services and build the CLI from the repository root. Startup uses Docker Compose with Linux containers and `openssl`. The CLI build uses Go 1.27.1.
 
 ```sh
 make up
 make cli
 ```
 
-For a Core-only setup, use the installation token generated in the private `.env.local` file. Load just that token into your shell and point the CLI to the port published by Compose. The explicit URL and token pair is enough to authenticate.
+For a setup without Analytics, use the installation token generated in the private `.env.local` file. Load just that token into your shell and point the CLI to the port published by Compose. The explicit URL and token pair is enough to authenticate.
 
 ```sh
 export WRAPEO_URL=http://127.0.0.1:8080
@@ -25,7 +25,7 @@ Existing checkouts with `.env.demo` and no `.env.local` reuse the original crede
 
 ### Include the admin dashboard
 
-Use `make analytics-up` to start Core, PostgreSQL, and Analytics together. It creates an `admin` account and prints the dashboard URL and the password file path. On a fresh checkout the default dashboard address is `http://127.0.0.1:3000` and the password file is `.wrapeo-local/wrapeo-local/admin-password`. Sign in and issue a scoped agent token to use with the CLI. [Step-by-step local example](../README.md#try-locally)
+Use `make analytics-up` to start Core, PostgreSQL, Runner, and Analytics together. It creates an `admin` account and prints the dashboard URL and the password file path. On a fresh checkout the default dashboard address is `http://127.0.0.1:3000` and the password file is `.wrapeo-local/wrapeo-local/admin-password`. Sign in and issue a scoped agent token to use with the CLI. [Step-by-step local example](../README.md#try-locally)
 
 Open the printed dashboard URL before signing in. The sign-in page redirects local hostname aliases on the same port to that address. The form accepts submissions from the configured origin.
 
@@ -39,7 +39,7 @@ Set `COMPOSE_PROJECT_NAME` to run a separate local stack. Choose distinct `WRAPE
 
 - `WRAPEO_TOKEN` configures the installation credential on Core. On the CLI, the same variable can hold an individual agent token. Put Core behind an HTTPS endpoint for remote access.
 - `WRAPEO_CANDIDATE_TOKEN` is an optional separate credential for the Analytics server. It can publish source edits as candidates. [Publication setup](../deploy/company/README.md#enable-candidate-publication)
-- `WRAPEO_AGENT_ADMIN_TOKEN` is an optional server credential used by Analytics to issue, list and revoke agent tokens in Core. `WRAPEO_ANALYTICS_TOKEN_ADMINS` lists the Analytics accounts allowed to manage them. [Agent token setup](../deploy/company/README.md#enable-agent-tokens)
+- `WRAPEO_AGENT_ADMIN_TOKEN` is an optional server credential used by Analytics to manage agent tokens and procedure access in Core. `WRAPEO_ANALYTICS_TOKEN_ADMINS` lists the Analytics accounts allowed to manage them. [Agent token setup](../deploy/company/README.md#enable-agent-tokens)
 - `WRAPEO_POSTGRES_PASSWORD` sets the PostgreSQL password in Compose. Reuse it when restarting an existing database volume.
 - `WRAPEO_PORT` sets the host port for Compose and defaults to `8080`. Set `WRAPEO_URL` for the CLI, which defaults to `http://127.0.0.1:8080`.
 - `WRAPEO_LISTEN_ADDR` sets the address for standalone Core and defaults to `127.0.0.1:8080`. Compose listens on `0.0.0.0:8080` inside the container and publishes the host port on loopback.
@@ -59,11 +59,39 @@ For CI, setting both `WRAPEO_URL` and `WRAPEO_TOKEN` connects directly without a
 | Scope | Allows |
 | --- | --- |
 | `catalog:read` | Find procedures and download their source and manifests. |
-| `runs:execute` | Register, report and inspect runs owned by this token. `wrapeo run` also needs `catalog:read` to fetch the package. |
+| `runs:execute` | Submit and inspect runs owned by this token. |
 | `versions:publish` | Publish new procedures and candidate versions. The first version of a new procedure becomes active immediately. |
 | `versions:activate` | Switch the active version of an existing procedure. |
 
-Catalog, publication and activation permissions apply to the whole Core installation. Runs belong to the token that registered them. A replacement token starts with its own journal access. Administrators can still inspect prior runs in Analytics.
+Scope permissions apply across unprotected procedures. Runs belong to the token that registered them. A replacement token starts with its own journal access. Administrators can inspect prior runs in Analytics.
+
+### Protect a procedure
+
+1. In Analytics, sign in with an account listed in `WRAPEO_ANALYTICS_TOKEN_ADMINS`.
+2. Open **Procedures**, choose the procedure, and enable protection in its access settings. An outlined lock identifies it in the catalog.
+3. Grant an eligible agent token access to the exact version you want it to use. The CLI needs `catalog:read` to find and download the package and `runs:execute` to run it. To run an approved older version explicitly, pass `--version VERSION_ID`.
+
+Search only shows the active version when the caller can access it. Activating a new version requires a new grant for agents who should use it. Revoking a grant blocks future downloads and access to the journal for that version. A locally downloaded copy remains on the client. Turning protection off makes versions without credential operations available under the ordinary token scopes and clears their grants. Credential versions retain their protection and exact-version grants.
+
+Installation operators can publish and activate protected versions. Analytics users authorized to edit source can publish a candidate using the dedicated editor credential. New procedures start unprotected. For sensitive source, publish a harmless initial version, enable protection, then publish the sensitive version as a candidate. In hybrid mode protected procedures use lexical matching and Core skips them for background embedding. If an embedding request is already in progress, retry enabling protection after it finishes. Embeddings already sent to a provider before protection may still be retained by that provider. Hybrid search can send free-text queries to the configured provider.
+
+### Remove a procedure or clear revoked tokens
+
+Use the trash icon on a procedure card and confirm the removal. The procedure leaves the catalog and its stored credentials are deleted. Historical runs remain available in Analytics, and the slug stays reserved.
+
+In **Agent tokens**, use **Clear revoked tokens** to remove revoked entries from the list. Their previous run ownership remains in the journal.
+
+### Run a procedure with an API credential
+
+1. Publish a manifest that declares an operation and a named reference such as `$SOME_TOKEN`. Open the procedure in Analytics. Approve its destination, accepted parameters, and returned fields, then grant the agent token access to the version.
+2. In **Agent tokens**, create a **One-time setup link** for the bearer token the agent uses. Open the link yourself, select the procedure, and save the provider token in the form. The setup link is single-use and expires after 15 minutes.
+3. Run the procedure with the same Wrapeo token. Keep the provider token in the Analytics form.
+
+```sh
+wrapeo run github-profile --input '{}'
+```
+
+Saving a new value rotates the credential for that person. Revoking the grant blocks subsequent execution and provider requests. A request already in flight can finish. Changes to an operation contract require approval of the new version and a new credential entry for that contract. [GitHub profile walkthrough](../examples/github-profile/README.md) · [Custom billing API example](../examples/account-summary/README.md)
 
 ## CLI help and hints
 
@@ -81,12 +109,13 @@ An empty search still returns `[]`. Common recoverable errors include a single h
 
 ## Troubleshoot a run
 
+- `--input` accepts a file path or a JSON value. In a shell, quote inline JSON as one argument, for example `--input '{"days":3}'`. An existing file takes precedence if its name also parses as JSON.
 - `wrapeo inspect RUN_ID` shows the pinned version, input, and result or error.
 - `wrapeo run` prints JSON to stdout. A run marked `failed` or `unknown` also writes a diagnostic to stderr and exits with a nonzero code.
-- If acknowledgement fails after three delivery attempts, the CLI prints a receipt containing only the `run_id`. Use `inspect` to check whether Core received the registration or result.
-- An unfinished run shown as `unknown` after its deadline has no `finished_at` and can still receive a late result. Both `unknown` and `failed` can follow an external side effect, for example when the procedure calls an API and then encounters an error.
+- If acknowledgement fails after three delivery attempts, the CLI prints a receipt containing only the `run_id`. Use `inspect` to check whether Core received the submission or finished the run.
+- A `queued` run is waiting for capacity. A server run that may have started but lost its lease or result becomes `unknown`. Check the external service before rerunning a procedure whose first invocation may have had a side effect.
 
-Procedures receive their declared variables from the CLI environment and run with the caller's filesystem and network permissions. Run code you trust. Core stores inputs and outputs in the journal, up to 1 MiB per value. [Run API](../api/openapi.yaml)
+Procedures receive the submitted JSON and execute in Runner. They can use public JSON HTTPS GET through `fetch` and approved credential operations through `ctx.request`. Replace old `required_env` manifests with explicit input or approved operations before migrating them. Core stores inputs and outputs in the journal, up to 1 MiB per value. [Run API](../api/openapi.yaml)
 
 ## Update a procedure
 
@@ -212,6 +241,6 @@ Set `WRAPEO_TEST_HYBRID_DATABASE_URL` to a disposable database with `vector`, `W
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` for CLI and Core to export traces and metrics over OTLP HTTP/protobuf. Compose passes the value into Core. If the collector runs on the Docker Desktop host, use `http://host.docker.internal:4318` from Core and `http://127.0.0.1:4318` from CLI. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` with full paths for separate endpoints.
 
-The `wrapeo.run` trace shows package fetch, registration, local execution, and result delivery. A separate span measures the module import and `run(input)` call. The `wrapeo.operation.duration` histogram reports durations by operation. Run `WRAPEO_BENCHMARK=1 go test -count=1 -v ./integration -run '^TestMVPLatency$'` with `WRAPEO_TEST_DATABASE_URL` set to measure search and registration latency locally.
+The `wrapeo.run` trace includes the Core submission and result inspection. The journal tracks submission, start, and finish timestamps. The `wrapeo.operation.duration` histogram reports durations by operation. Run `WRAPEO_BENCHMARK=1 go test -count=1 -v ./integration -run '^TestMVPLatency$'` with `WRAPEO_TEST_DATABASE_URL` set to measure search and registration latency locally.
 
 CI bundles the tested Core and Analytics images, the company Compose bundle, and Linux and macOS CLI archives for amd64 and arm64 under the revision SHA. Tagged releases publish the images separately from the company and CLI downloads. Run `./scripts/build-cli.sh ./dist REVISION` to build CLI archives locally.

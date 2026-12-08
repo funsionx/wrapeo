@@ -269,3 +269,21 @@ test('sanitizes Core failures and rejects invalid, oversized, or mismatched rece
     error: 'unavailable',
   })
 })
+
+test('archives revoked tokens in one authorized operation and returns only the count', async () => {
+  const request = new Request(
+    'https://analytics.test/api/revoked-agent-tokens',
+    { method: 'DELETE' },
+  )
+  vi.mocked(sameOrigin).mockReturnValueOnce(false)
+  expect((await mutateAgentTokens(request, 'clear-revoked')).status).toBe(403)
+  expect(fetchCore).not.toHaveBeenCalled()
+  fetchCore.mockResolvedValueOnce(Response.json({ removed: 3, adminSecret }))
+  const result = await mutateAgentTokens(request, 'clear-revoked')
+  expect(result.status).toBe(200)
+  expect(await result.json()).toEqual({ removed: 3 })
+  expect(fetchCore).toHaveBeenLastCalledWith(
+    new URL('http://core:8080/v1/auth/agent-tokens/revoked'),
+    expect.objectContaining({ method: 'DELETE', body: undefined }),
+  )
+})

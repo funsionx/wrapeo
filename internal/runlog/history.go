@@ -18,8 +18,9 @@ type Summary struct {
 	ExecutorKind string     `json:"executor_kind"`
 	Status       string     `json:"status"`
 	Error        *Error     `json:"error,omitempty"`
-	StartedAt    time.Time  `json:"started_at"`
-	DeadlineAt   time.Time  `json:"deadline_at"`
+	QueuedAt     *time.Time `json:"queued_at,omitempty"`
+	StartedAt    time.Time  `json:"started_at,omitzero"`
+	DeadlineAt   time.Time  `json:"deadline_at,omitzero"`
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 }
 

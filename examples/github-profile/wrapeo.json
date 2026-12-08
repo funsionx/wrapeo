@@ -1,0 +1,27 @@
+{
+  "format_version": 1,
+  "slug": "github-profile",
+  "description": "Read the login and public profile URL of the authenticated GitHub account.",
+  "runtime": "node26-esm",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "required": ["login", "html_url"],
+    "additionalProperties": false,
+    "properties": {
+      "login": { "type": "string" },
+      "html_url": { "type": "string", "format": "uri" }
+    }
+  },
+  "operations": [
+    {
+      "name": "getProfile",
+      "url": "https://api.github.com/user",
+      "secret": "$GITHUB_TOKEN",
+      "fields": ["login", "html_url"]
+    }
+  ]
+}

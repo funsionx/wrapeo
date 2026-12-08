@@ -50,6 +50,14 @@ export function RunPage({ row }: { row: RunRecord }) {
           <dt>Executor</dt>
           <dd>{row.executor_kind}</dd>
         </div>
+        {row.queued_at && (
+          <div>
+            <dt>Queued (UTC)</dt>
+            <dd>
+              <Timestamp date={row.queued_at} />
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Started (UTC)</dt>
           <dd>
@@ -69,7 +77,7 @@ export function RunPage({ row }: { row: RunRecord }) {
           </dd>
         </div>
         <div>
-          <dt>Duration</dt>
+          <dt>Execution duration</dt>
           <dd>
             <RunDuration row={row} />
           </dd>
@@ -84,7 +92,9 @@ export function RunPage({ row }: { row: RunRecord }) {
           absent={
             row.status === 'running'
               ? 'This run is still running.'
-              : 'This run has no stored output.'
+              : row.status === 'queued'
+                ? 'This run is waiting for a Runner.'
+                : 'This run has no stored output.'
           }
         />
         {row.error === null && (

@@ -1,4 +1,6 @@
 name: wrapeo
+include:
+  - compose.runner.yaml
 services:
   core:
     extends:

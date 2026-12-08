@@ -17,10 +17,16 @@ vi.mock('pg', () => ({
 }))
 
 const id = 'a0000000-0000-0000-0000-000000000001'
-const procedure = { id, slug: 'weather', active_version_id: null }
+const procedure = {
+  id,
+  slug: 'weather',
+  active_version_id: null,
+  protected: false,
+}
 const counts = {
   procedures: '1',
   versions: '2',
+  queued: '0',
   running: '0',
   runs_24h: '3',
   attention_24h: '1',
@@ -55,8 +61,15 @@ test('checks all three versioned views and reuses the bounded read pool', async 
   expect(health).toMatch(
     /analytics_procedures_v1.*analytics_versions_v1.*analytics_runs_v1\s+r LIMIT 0/s,
   )
+  expect(health).toContain('v.manifest, v.source')
+  expect(health).toContain('r.input, r.output, r.error')
+  expect(health).toContain(
+    'p.active_version_id, p.protected, p.protection_enabled',
+  )
   expect(overview).toMatch(/attention_24h.*FROM analytics_runs_v1/s)
-  expect(recent).toMatch(/ORDER BY started_at DESC, id DESC LIMIT 8/)
+  expect(recent).toMatch(
+    /ORDER BY COALESCE\(queued_at, started_at\) DESC, id DESC LIMIT 8/,
+  )
   expect(database.connect).toHaveBeenCalledExactlyOnceWith({
     connectionString: 'postgresql://db.example.test/wrapeo',
     max: 6,
@@ -106,7 +119,7 @@ test('requires a matching procedure before reading its version history', async (
   })
   expect(database.query).toHaveBeenNthCalledWith(
     2,
-    expect.stringContaining('analytics_procedures_v1 WHERE id = $1'),
+    expect.stringContaining('analytics_procedures_v1 p WHERE id = $1'),
     [id],
   )
   expect(database.query).toHaveBeenLastCalledWith(
@@ -132,10 +145,10 @@ test('binds run slug/UUID and UTC dates, and includes payloads only for details'
   ).toEqual({ rows: [{ id }], hasMore: false })
   const [sql] = database.query.mock.calls[0]
   expect(sql).toContain(
-    "started_at >= ($5::date::timestamp AT TIME ZONE 'UTC')",
+    "COALESCE(queued_at, started_at) >= ($5::date::timestamp AT TIME ZONE 'UTC')",
   )
   expect(sql).toContain(
-    "started_at < (($6::date + 1)::timestamp AT TIME ZONE 'UTC')",
+    "COALESCE(queued_at, started_at) < (($6::date + 1)::timestamp AT TIME ZONE 'UTC')",
   )
   expect(sql).toContain('version_id = $7::uuid')
   expect(sql).not.toContain('input')
@@ -246,7 +259,7 @@ test('reads the newest three starts and the latest successful payload pair for t
     expect(database.query).toHaveBeenNthCalledWith(
       offset,
       expect.stringContaining(
-        'WHERE r.version_id = $1 ORDER BY started_at DESC, id DESC LIMIT 3',
+        'WHERE r.version_id = $1 ORDER BY COALESCE(queued_at, started_at) DESC, id DESC LIMIT 3',
       ),
       [versionId],
     )

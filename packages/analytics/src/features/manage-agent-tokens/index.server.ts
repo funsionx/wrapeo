@@ -1,4 +1,5 @@
 export {
+  archiveRevokedAgentTokens,
   issueAgentToken,
   listAgentTokens,
   revokeAgentToken,

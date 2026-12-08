@@ -26,7 +26,7 @@ export function RunTable({
           <th scope="col">Procedure</th>
           <th scope="col">Status</th>
           <th scope="col">
-            Started{' '}
+            Submitted{' '}
             <span className="ml-[.15rem] text-[.68rem] font-[650] text-muted">
               UTC
             </span>
@@ -53,7 +53,7 @@ export function RunTable({
               <Status status={row.status} />
             </td>
             <td>
-              <Timestamp date={row.started_at} compact />
+              <Timestamp date={row.queued_at ?? row.started_at} compact />
             </td>
             <td className="font-mono text-[.85rem] text-muted mobile:hidden">
               {row.id}

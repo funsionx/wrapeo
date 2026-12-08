@@ -1,0 +1,20 @@
+services:
+  runner:
+    extends:
+      file: compose.runner-base.yaml
+      service: runner
+    depends_on:
+      core:
+        condition: service_healthy
+    security_opt:
+      - seccomp=./runner-seccomp.json
+
+secrets:
+  runner-token:
+    file: ${WRAPEO_RUNNER_TOKEN_PATH:-./.secrets/runner-token}
+  procedure-key:
+    file: ${WRAPEO_SECRET_KEY_PATH:-./.secrets/procedure-key}
+
+networks:
+  runner-control:
+    internal: true

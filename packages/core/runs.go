@@ -15,6 +15,10 @@ import (
 )
 
 func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
+	if !a.legacy {
+		respondError(w, http.StatusGone, "client-side execution has retired; upgrade the Wrapeo CLI")
+		return
+	}
 	var request runlog.Registration
 	if !decodeRequest(w, r, &request) {
 		return
@@ -47,7 +51,22 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusOK, existing)
 		return
 	}
-	if !a.checkRunSchema(w, r, request.VersionID, "input_schema", request.Input) {
+	manifest, err := a.store.VersionManifest(r.Context(), request.VersionID, owner)
+	if err != nil {
+		runStoreError(w, "read run version", err)
+		return
+	}
+	execution, err := procedure.ParseExecution(manifest)
+	if err != nil {
+		internalError(w, "read procedure runtime", err)
+		return
+	}
+	ops, err := procedure.ParseOperations(manifest)
+	if err != nil || execution.Runtime != procedure.RuntimeNode || len(ops) > 0 {
+		respondError(w, http.StatusBadRequest, "this version requires the server execution API")
+		return
+	}
+	if !validateRunSchema(w, manifest, "input_schema", request.Input) {
 		return
 	}
 	record, created, err := a.store.RegisterRun(r.Context(), request, owner)
@@ -63,16 +82,20 @@ func (a api) registerRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a api) finishRun(w http.ResponseWriter, r *http.Request) {
-	record, ok := a.loadRun(w, r)
-	if !ok {
-		return
-	}
 	var incoming struct {
 		Status string          `json:"status"`
 		Output json.RawMessage `json:"output"`
 		Error  json.RawMessage `json:"error"`
 	}
 	if !decodeRequest(w, r, &incoming) {
+		return
+	}
+	record, ok := a.loadRun(w, r)
+	if !ok {
+		return
+	}
+	if record.ExecutorKind != runlog.Local {
+		respondError(w, http.StatusForbidden, "Core records the result for this execution")
 		return
 	}
 	result := runlog.Result{Status: incoming.Status, Output: incoming.Output}
@@ -135,11 +158,15 @@ func (a api) loadRun(w http.ResponseWriter, r *http.Request) (runlog.Record, boo
 }
 
 func (a api) checkRunSchema(w http.ResponseWriter, r *http.Request, versionID, schema string, canonical json.RawMessage) bool {
-	manifest, err := a.store.VersionManifest(r.Context(), versionID)
+	manifest, err := a.store.VersionManifest(r.Context(), versionID, agentOwner(r.Context()))
 	if err != nil {
 		runStoreError(w, "read run version", err)
 		return false
 	}
+	return validateRunSchema(w, manifest, schema, canonical)
+}
+
+func validateRunSchema(w http.ResponseWriter, manifest json.RawMessage, schema string, canonical json.RawMessage) bool {
 	if err := procedure.ValidateRunValue(manifest, schema, canonical); err != nil {
 		respondError(w, http.StatusUnprocessableEntity, err.Error())
 		return false

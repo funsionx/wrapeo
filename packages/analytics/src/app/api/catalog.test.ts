@@ -33,6 +33,7 @@ vi.mock('@/entities/catalog/index.server', () => ({
   inspectVersion: vi.fn(),
   runs: vi.fn(),
   run: vi.fn(),
+  procedureSlug: vi.fn(),
 }))
 
 const id = 'a0000000-0000-0000-0000-000000000001'
@@ -49,6 +50,7 @@ const calls = [
   () => api.loadVersion({ data: id }),
   () => api.loadRuns({ data: {} }),
   () => api.loadRun({ data: id }),
+  () => api.loadProcedureGrants({ data: { id, cursor: 'opaque-cursor' } }),
 ]
 
 test('requires an admin independently for every catalog RPC', async () => {
@@ -69,6 +71,7 @@ test('forwards normalized list filters and preserves the requested record ID', a
   const counts = {
     procedures: '1',
     versions: '2',
+    queued: '0',
     running: '0',
     runs_24h: '3',
     attention_24h: '1',
@@ -79,7 +82,13 @@ test('forwards normalized list filters and preserves the requested record ID', a
   vi.mocked(catalog.procedures).mockResolvedValue(list)
   vi.mocked(catalog.runs).mockResolvedValue(list)
   const versions = {
-    procedure: { id, slug: 'weather', active_version_id: null },
+    procedure: {
+      id,
+      slug: 'weather',
+      active_version_id: null,
+      protected: false,
+      protection_enabled: false,
+    },
     ...list,
   }
   vi.mocked(catalog.versions).mockResolvedValue(versions)
@@ -127,5 +136,153 @@ test('treats malformed IDs and absent rows as not found', async () => {
     expect(query).not.toHaveBeenCalled()
     expect(isNotFound(await load(id).catch((error) => error))).toBe(true)
     expect(query).toHaveBeenCalledTimes(1)
+  }
+})
+
+test('reads exact-version grants from Core only for entitled signed-in administrators', async () => {
+  const versions = {
+    procedure: {
+      id,
+      slug: 'weather',
+      active_version_id: id,
+      protected: true,
+      protection_enabled: false,
+    },
+    rows: [],
+    hasMore: false,
+  }
+  vi.mocked(catalog.versions).mockResolvedValue(versions)
+  vi.mocked(requireAdmin).mockReturnValue('operator')
+  const fetchCore = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', fetchCore)
+  vi.stubEnv('WRAPEO_ANALYTICS_TOKEN_ADMINS', 'manager')
+  vi.stubEnv('WRAPEO_AGENT_ADMIN_TOKEN', 'fixture-private-management-key')
+  vi.stubEnv('WRAPEO_ANALYTICS_CORE_URL', 'http://core:8080')
+  try {
+    expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual(versions)
+    expect(fetchCore).not.toHaveBeenCalled()
+
+    vi.mocked(requireAdmin).mockReturnValue('manager')
+    fetchCore.mockResolvedValueOnce(
+      Response.json({
+        protected: true,
+        protection_enabled: false,
+        grants: [
+          {
+            agent_token_id: id,
+            agent_name: 'Runner',
+            version_id: id,
+            credential: 'private',
+          },
+        ],
+        credential: 'private',
+      }),
+    )
+    fetchCore.mockResolvedValueOnce(
+      Response.json({
+        version_id: id,
+        approved: true,
+        slots: [{ name: 'SOME_TOKEN', configured: false, value: 'hidden' }],
+        operations: [],
+      }),
+    )
+    expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual({
+      ...versions,
+      secrets: {
+        data: {
+          version_id: id,
+          approved: true,
+          slots: [{ name: 'SOME_TOKEN', configured: false }],
+          operations: [],
+        },
+      },
+      access: {
+        data: {
+          protected: true,
+          protectionEnabled: false,
+          grants: [{ versionId: id, tokenId: id, agentName: 'Runner' }],
+        },
+      },
+    })
+    expect(fetchCore).toHaveBeenNthCalledWith(
+      1,
+      new URL('http://core:8080/v1/auth/procedures/weather/access'),
+      expect.objectContaining({
+        method: 'GET',
+        redirect: 'error',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer fixture-private-management-key',
+        }),
+      }),
+    )
+
+    expect(fetchCore).toHaveBeenLastCalledWith(
+      new URL(
+        `http://core:8080/v1/admin/procedures/weather/secrets?version_id=${id}`,
+      ),
+      expect.objectContaining({ method: 'GET' }),
+    )
+    fetchCore.mockResolvedValueOnce(
+      Response.json({
+        protected: true,
+        protection_enabled: false,
+        grants: [{ version_id: '../invalid' }],
+      }),
+    )
+    fetchCore.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    expect(await api.loadVersions({ data: { id, page: 1 } })).toEqual({
+      ...versions,
+      secrets: { error: 'missing' },
+      access: { error: 'unavailable' },
+    })
+  } finally {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('checks administrator authority and forwards opaque grant cursors unchanged', async () => {
+  vi.mocked(requireAdmin).mockReturnValue('operator')
+  const core = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', core)
+  vi.stubEnv('WRAPEO_ANALYTICS_TOKEN_ADMINS', 'manager')
+  vi.stubEnv('WRAPEO_AGENT_ADMIN_TOKEN', 'fixture-private-management-key')
+  vi.stubEnv('WRAPEO_ANALYTICS_CORE_URL', 'http://core:8080')
+  const cursor = 'opaque+/='
+  try {
+    expect(await api.loadProcedureGrants({ data: { id, cursor } })).toEqual({
+      error: 'forbidden',
+    })
+    vi.mocked(requireAdmin).mockReturnValue('manager')
+    expect(await api.loadProcedureGrants({ data: { id, cursor: '' } })).toEqual(
+      { error: 'invalid' },
+    )
+    expect(catalog.procedureSlug).not.toHaveBeenCalled()
+    vi.mocked(catalog.procedureSlug).mockResolvedValue('weather')
+    core.mockResolvedValueOnce(
+      Response.json({
+        protected: true,
+        grants: [],
+        revision: 3,
+        next_cursor: 'next-page',
+      }),
+    )
+    expect(await api.loadProcedureGrants({ data: { id, cursor } })).toEqual({
+      data: {
+        protected: true,
+        grants: [],
+        revision: 3,
+        nextCursor: 'next-page',
+      },
+    })
+    expect(core).toHaveBeenLastCalledWith(
+      new URL(
+        'http://core:8080/v1/auth/procedures/weather/access?cursor=opaque%2B%2F%3D',
+      ),
+      expect.objectContaining({ method: 'GET' }),
+    )
+  } finally {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   }
 })

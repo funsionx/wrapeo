@@ -1,8 +1,8 @@
 # Wrapeo codebase guide
 
-The repository builds two Go binaries. `wrapeo-core` serves the HTTP API and stores the procedure catalog and run history in PostgreSQL. `wrapeo` is the client that calls that API and runs procedures in a child Node.js process on the client machine. [Agent quick start](../README.md#quick-start) · [Architecture diagram](diagrams/wrapeo-overview.drawio)
+The repository builds three Go binaries. `wrapeo` is the CLI. `wrapeo-core` serves the HTTP API, owns authorization, and stores the catalog, queue, and journal in PostgreSQL. `wrapeo-runner` claims jobs and runs Node.js in isolated containers. [Agent quick start](../README.md#quick-start)
 
-The applications live in `packages/`. CLI and Core share the root Go module, and their private packages live under their own `internal` directories. The root `internal/` holds procedure and run types, validation, and telemetry used by both binaries. `packages/analytics` has its own Node.js dependencies and build. [`packages/site`](../packages/site) is reserved for the landing page.
+The applications live in `packages/`. CLI, Core, and Runner share the root Go module, and their private packages live under their own `internal` directories. The root `internal/` holds procedure and run types, validation, and telemetry used by the Go binaries. `packages/analytics` has its own Node.js dependencies and build. [`packages/site`](../packages/site) is reserved for the landing page.
 
 The optional [Analytics app](../packages/analytics) builds separately with TanStack Start and Node.js 26. It follows Feature-Sliced Design. `packages/analytics/src/app` wires file routes, loaders, and server functions. `pages` holds route UI and `widgets/run-table` holds the run table used by multiple pages. `features/admin-session` owns sign-in and sessions, `entities/catalog` owns procedures, versions, and runs, and `shared` holds reusable UI and helpers. Use slice entry points for cross-layer imports and keep database and credential access in server-only modules. Core owns the [versioned SQL views](../packages/core/internal/postgres/migrations/005_analytics_views.sql) that Analytics reads. [Company packages](distribution.md)
 
@@ -12,9 +12,9 @@ The optional [Analytics app](../packages/analytics) builds separately with TanSt
 - [packages/core/main.go](../packages/core/main.go) loads settings, applies migrations, selects the search mode, and starts the HTTP server. [http.go](../packages/core/http.go) registers routes and their required permissions. [auth.go](../packages/core/auth.go) authenticates credentials and manages agent tokens. [runs.go](../packages/core/runs.go) handles registration and completion. [history.go](../packages/core/history.go) lists runs.
 - [internal/procedure](../internal/procedure) handles package and JSON Schema validation, canonical JSON, and content digests. [internal/runlog](../internal/runlog) defines run requests, statuses, records, and matching rules for retries.
 - [Core storage](../packages/core/internal/postgres) owns SQL, migrations, and storage operations. [Core catalog](../packages/core/internal/catalog) coordinates hybrid search and background indexing. [Embeddings client](../packages/core/internal/embedding) reads model settings and calls the embeddings API.
-- [packages/cli/internal/runner/runner.go](../packages/cli/internal/runner/runner.go) prepares files and environment variables and starts Node.js. The embedded [runner.mjs](../packages/cli/internal/runner/runner.mjs) loads `main.mjs`, calls `run(input)`, and writes the result to a temporary file. [internal/telemetry](../internal/telemetry) connects CLI and Core traces and handles optional OTLP export.
+- [packages/runner](../packages/runner) starts Node.js for the pinned package, renews its lease, and uses Core for outbound requests. [Core queue storage](../packages/core/internal/postgres/queue.go) owns run state transitions. [internal/telemetry](../internal/telemetry) handles optional OTLP export.
 
-[OpenAPI](../api/openapi.yaml) defines the external contract. The [integration tests](../integration) build both binaries and exercise their public interfaces against PostgreSQL.
+[OpenAPI](../api/openapi.yaml) defines the external contract. The [integration tests](../integration) build the CLI and Core and exercise their public interfaces against PostgreSQL.
 
 ## Follow a request
 
@@ -28,28 +28,31 @@ The optional [Analytics app](../packages/analytics) builds separately with TanSt
 
 Versions are immutable. The digest covers the canonical manifest and the exact JavaScript source bytes. Reformatting the JSON alone preserves the digest. Before writing a downloaded package, the CLI verifies its slug, version UUID, and digest. Activation changes the active pointer and checks the expected UUID in the same SQL statement. A stale expected version returns HTTP `409`. [Package validation](../internal/procedure/package.go) · [Version storage](../packages/core/internal/postgres/versions.go)
 
-### Local execution
+### Server execution
 
-1. The CLI downloads the active version or an explicitly requested version and pins its `version_id` for the run.
-2. The CLI generates a `run_id` and sends `POST /v1/runs`. Core validates the input against the pinned version's schema and saves a `running` record. The CLI waits for that acknowledgement before starting Node.js.
-3. The runner gives Node.js the JSON input and the declared environment variables. Node.js calls `run(input)` within the configured execution budget. The CLI checks output size and schema, and Core validates successful output before recording it.
-4. The CLI sends the result to `PUT /v1/runs/{id}/result`. A network retry keeps the original run ID and request body. An identical delivery returns the existing record. Different content for that ID returns `409`. Retries only deliver HTTP requests.
-5. Core presents unfinished runs past their deadline as `unknown`. The SQL read query derives this status. An unfinished record can still accept a late result. Once the executor has delivered a terminal outcome, the ordinary retry rules apply.
+1. The CLI normalizes the JSON input, generates a run ID, and submits it to `POST /v1/procedures/{slug}/runs`. Core resolves the target version, checks access, validates the input, and writes the receipt and job in one transaction.
+2. Runner waits on Core's private claim endpoint. Core wakes claims on PostgreSQL notifications and grants each job a renewable lease. Runner verifies the digest, starts the pinned Node image, and calls `run(input, ctx)`.
+3. Runner submits a terminal result with the attempt ID. Core verifies the lease and the output schema. The CLI waits on the existing inspection endpoint. History includes queued jobs and uses submission time for their ordering.
 
-History includes every version of a procedure and filters agent requests to runs registered by that token. Results sort by `started_at` and then `run_id`, both descending. The cursor includes both values, so equal timestamps remain pageable. `runs` returns summaries, while `inspect` returns the complete input and output. [CLI execution](../packages/cli/runs.go) · [Run storage](../packages/core/internal/postgres/runs.go) · [Cursor pagination](../packages/core/internal/postgres/history.go)
+A claim that expires before start can be reclaimed. When the result of a started run is unconfirmed, Core records `unknown`. Existing local and Core HTTP journal entries retain their original execution kinds.
 
 ### Search and indexing
 
 `wrapeo find QUERY` calls `GET /v1/procedures?q=...`. The default mode ranks active versions using their slugs and description text in PostgreSQL. In hybrid mode, Core can get a query embedding and merge lexical and vector results by their positions in the two ranked lists. An exact slug, missing ready vectors, or a provider failure routes to lexical search.
 
-The hybrid worker looks for active versions that need vectors for the current model profile. It leases a job in PostgreSQL, calls the model outside the transaction, and updates the job only if it still owns the attempt. The index lives in the same database. Publication and activation continue while the model is unavailable. [Search and rank fusion](../packages/core/internal/catalog/hybrid.go) · [Indexing worker](../packages/core/internal/catalog/worker.go)
+The hybrid worker leases jobs for unprotected active versions with missing vectors. It holds a per-procedure advisory lock during the model request so protection can take effect without a concurrent send. The claim transaction stays separate, and the worker updates the job only if it still owns the attempt and the version remains active and unprotected. Publication and activation continue while the model is unavailable. [Search and rank fusion](../packages/core/internal/catalog/hybrid.go) · [Indexing worker](../packages/core/internal/catalog/worker.go)
+
+### Procedure credentials
+
+The manifest declares an approved GET operation with a reference such as `$SOME_TOKEN`. An admin approves the version and invites a person to enter their value in Analytics. Core stores ciphertext against the procedure, person, and approved operation contract. When Runner calls the operation, Core checks the live attempt and grant, applies the bearer token, and projects the allowed JSON fields. [Account summary example](../examples/account-summary/README.md)
 
 ## Data and startup
 
-- `procedures` stores the slug and the active version pointer.
+- `procedures` stores the slug, active version pointer and protection flag.
 - `procedure_versions` stores the package, digest, and optional parent version.
 - `runs` pins each input, result, deadline, and status to a concrete `version_id` and records the issuing agent token ID for agent runs.
 - `agent_tokens` stores the token hash, scopes, expiration and revocation timestamps.
+- `procedure_access_grants` grants protected version access to a specific agent token ID.
 - `procedure_embeddings` stores derived vectors and job state by model profile and version in hybrid mode.
 
 Core applies the [base migrations](../packages/core/internal/postgres/migrations) before opening the HTTP port. It applies the [hybrid migration](../packages/core/internal/postgres/hybrid) separately after checking that `vector` is available. Add a new migration for a schema change so existing installations receive it at startup.

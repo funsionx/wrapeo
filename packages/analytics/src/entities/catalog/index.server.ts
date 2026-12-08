@@ -2,6 +2,7 @@ export {
   databaseReady,
   inspectVersion,
   overview,
+  procedureSlug,
   procedures,
   recentRuns,
   run,

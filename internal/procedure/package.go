@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"regexp"
 	"strings"
@@ -21,6 +22,8 @@ const (
 	MaxBodyBytes     = 8 << 20
 	MaxSourceBytes   = 1 << 20
 	maxManifestBytes = 1 << 20
+	RuntimeNode      = "node26-esm"
+	RuntimeCoreHTTP  = "core-http-v1"
 )
 
 var (
@@ -32,6 +35,30 @@ var (
 type Package struct {
 	Manifest json.RawMessage `json:"manifest"`
 	Source   string          `json:"source"`
+}
+
+type Execution struct {
+	Runtime     string   `json:"runtime"`
+	Connection  string   `json:"connection"`
+	RequiredEnv []string `json:"required_env"`
+}
+
+func ParseExecution(manifest json.RawMessage) (Execution, error) {
+	var settings struct {
+		Runtime     string          `json:"runtime"`
+		Connection  json.RawMessage `json:"connection"`
+		RequiredEnv []string        `json:"required_env"`
+	}
+	if err := jsonv2.Unmarshal(manifest, &settings); err != nil {
+		return Execution{}, err
+	}
+	execution := Execution{Runtime: settings.Runtime, RequiredEnv: settings.RequiredEnv}
+	if settings.Runtime == RuntimeCoreHTTP {
+		if err := json.Unmarshal(settings.Connection, &execution.Connection); err != nil {
+			return Execution{}, err
+		}
+	}
+	return execution, nil
 }
 
 type Publication struct {
@@ -109,12 +136,31 @@ func (p Package) validate(publishing bool) (slug, digest string, err error) {
 	if version, err := formatVersion.Float64(); err != nil || version != 1 {
 		return "", "", fmt.Errorf("format_version must be 1")
 	}
-	if fields["runtime"] != "node26-esm" {
-		return "", "", fmt.Errorf("runtime must be node26-esm")
+	switch fields["runtime"] {
+	case RuntimeNode:
+	case RuntimeCoreHTTP:
+		name, _ := fields["connection"].(string)
+		if !ValidSlug(name) {
+			return "", "", fmt.Errorf("core-http-v1 requires a connection name")
+		}
+	default:
+		return "", "", fmt.Errorf("runtime must be node26-esm or core-http-v1")
 	}
 	if env, exists := fields["required_env"]; exists {
+		if fields["runtime"] == RuntimeCoreHTTP {
+			return "", "", fmt.Errorf("core-http-v1 does not accept required_env")
+		}
 		if err := validateEnv(env, publishing); err != nil {
 			return "", "", err
+		}
+	}
+	if publishing {
+		operations, err := ParseOperations(p.Manifest)
+		if err != nil {
+			return "", "", err
+		}
+		if len(operations) != 0 && (fields["runtime"] != RuntimeNode || fields["required_env"] != nil) {
+			return "", "", fmt.Errorf("operations require node26-esm without required_env")
 		}
 	}
 	for _, name := range []string{"input_schema", "output_schema"} {
@@ -211,7 +257,7 @@ func reservedRunEnv(name string, strict bool) bool {
 	switch name {
 	case "WRAPEO_TOKEN", "WRAPEO_DATABASE_URL", "WRAPEO_POSTGRES_PASSWORD":
 		return true
-	case "WRAPEO_CANDIDATE_TOKEN", "WRAPEO_AGENT_ADMIN_TOKEN", "WRAPEO_EMBEDDING_API_KEY", "PGPASSWORD", "POSTGRES_PASSWORD":
+	case "WRAPEO_CANDIDATE_TOKEN", "WRAPEO_AGENT_ADMIN_TOKEN", "WRAPEO_EMBEDDING_API_KEY", "WRAPEO_CONNECTIONS_FILE", "WRAPEO_RUNNER_TOKEN", "WRAPEO_RUNNER_TOKEN_FILE", "WRAPEO_SECRET_KEY_FILE", "PGPASSWORD", "POSTGRES_PASSWORD":
 		// Legacy exports remain readable. The current publish and run paths
 		// both reject the full list.
 		return strict

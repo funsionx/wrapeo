@@ -40,9 +40,7 @@ func (a api) authorize(mux *http.ServeMux, policies map[string]string, installat
 	candidateHash := sha256.Sum256([]byte(candidate))
 	managerHash := sha256.Sum256([]byte(manager))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/v1/auth/") {
-			w.Header().Set("Cache-Control", "no-store")
-		}
+		w.Header().Set("Cache-Control", "private, no-store")
 		scheme, value, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || value == "" {
 			rejectCredential(w)

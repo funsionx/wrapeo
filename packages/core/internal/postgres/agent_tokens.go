@@ -34,9 +34,9 @@ func (s Store) ValidAgentToken(ctx context.Context, digest []byte) (AgentToken, 
 func (s Store) ListAgentTokens(ctx context.Context, cursor *string, count int) ([]AgentToken, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT `+agentTokenColumns+` FROM agent_tokens
-		WHERE $1::uuid IS NULL OR (created_at, id) < (
+		WHERE archived_at IS NULL AND ($1::uuid IS NULL OR (created_at, id) < (
 			SELECT created_at, id FROM agent_tokens WHERE id = $1
-		)
+		))
 		ORDER BY created_at DESC, id DESC LIMIT $2`, cursor, count)
 	if err != nil {
 		return nil, err

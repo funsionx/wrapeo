@@ -1,4 +1,4 @@
-export { createToken, revokeToken } from './api/mutations'
+export { clearRevokedTokens, createToken, revokeToken } from './api/mutations'
 export {
   type AgentToken,
   type AgentTokenPage,

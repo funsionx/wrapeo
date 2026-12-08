@@ -1,10 +1,20 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react'
 import type {
   Procedure as ProcedureRecord,
   VersionSummary,
 } from '@/entities/catalog'
 import { Status } from '@/entities/catalog/ui'
+import {
+  type AccessResult,
+  type ProcedureAccess as AccessState,
+  ArchiveProcedure,
+} from '@/features/manage-procedure-access'
+import {
+  ProcedureSecretReview,
+  type ProcedureSecrets,
+  type SecretResult,
+} from '@/features/manage-procedure-secrets'
 import { Empty } from '@/shared/ui/Empty'
 import { PageHeading } from '@/shared/ui/PageHeading'
 import { Pagination } from '@/shared/ui/Pagination'
@@ -17,6 +27,11 @@ import {
   sectionHeading,
 } from '@/shared/ui/styles'
 import { Timestamp } from '@/shared/ui/Timestamp'
+import {
+  type LoadGrants,
+  type LoadTokens,
+  ProcedureAccess,
+} from './ProcedureAccess'
 
 export function ProcedurePage({
   page,
@@ -24,18 +39,40 @@ export function ProcedurePage({
   procedure,
   rows,
   hasMore,
+  access,
+  secrets,
+  loadTokens,
+  loadGrants,
+  canDelete,
 }: {
   page: number
   params: { procedureId: string }
   procedure: ProcedureRecord
   rows: VersionSummary[]
   hasMore: boolean
+  access?: AccessResult<AccessState | null>
+  secrets?: SecretResult<ProcedureSecrets>
+  loadTokens: LoadTokens
+  loadGrants: LoadGrants
+  canDelete: boolean
 }) {
+  const router = useRouter()
   return (
     <>
       <PageHeading
         title={procedure.slug}
         path={<Link to="/procedures">Procedures</Link>}
+        action={
+          canDelete && (
+            <ArchiveProcedure
+              id={procedure.id}
+              slug={procedure.slug}
+              onArchived={() =>
+                router.navigate({ to: '/procedures', replace: true })
+              }
+            />
+          )
+        }
       >
         Publication history and active version.
       </PageHeading>
@@ -61,6 +98,17 @@ export function ProcedurePage({
           </dd>
         </div>
       </dl>
+      <ProcedureAccess
+        key={procedure.id}
+        procedure={procedure}
+        rows={rows}
+        result={access}
+        loadTokens={loadTokens}
+        loadGrants={loadGrants}
+      />
+      {secrets && (
+        <ProcedureSecretReview slug={procedure.slug} result={secrets} />
+      )}
       <section aria-labelledby="version-history">
         <header className={sectionHeading}>
           <h2 id="version-history">Version history</h2>

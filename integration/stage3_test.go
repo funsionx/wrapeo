@@ -99,6 +99,30 @@ func TestStage3(t *testing.T) {
 		}
 		t.Logf("run %s pinned version %s and produced sum=42", inspected.RunID, inspected.VersionID)
 	})
+	t.Run("accepts inline JSON and preserves existing input paths", func(t *testing.T) {
+		useNode26(t)
+		core, _ := bins.startCore(t, testSchema(t, databaseURL))
+		const slug = "inline-input"
+		version := decode[receipt](t, bins.cliOutput(t, core,
+			writePackage(t, runManifest(slug, "true", "true", "[]"),
+				`export function run(input) { return input }`), "publish", "."))
+		dir := t.TempDir()
+		for _, data := range []string{`{"nested":["text with spaces",true]}`, `["entry"]`, `"quoted string"`, "42", "false", "null"} {
+			got := decode[journalRun](t, bins.cliOutput(t, core, dir, "run", slug, "--version", version.VersionID, "--input", " "+data+" "))
+			if got.Status != "succeeded" || got.VersionID != version.VersionID || string(got.Input) != data || string(got.Output) != data {
+				t.Fatalf("unexpected round trip for %s: %+v", data, got)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "42"), []byte(`"contents from file"`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := decode[journalRun](t, bins.cliOutput(t, core, dir, "run", slug, "--input", "42"))
+		if string(got.Output) != `"contents from file"` {
+			t.Fatalf("existing file should take precedence, got %s", got.Output)
+		}
+		bins.requireCLIFailure(t, core, dir, "--input must be a readable JSON file or a valid JSON value", "run", slug, "--input", `{"incomplete":`)
+		bins.requireCLIFailure(t, core, dir, "invalid run input", "run", slug, "--input", "9007199254740993")
+	})
 	t.Run("Core enforces input and output schema before writing", func(t *testing.T) {
 		baseURL, _ := bins.startCore(t, testSchema(t, databaseURL))
 		const procedureSlug = "checked-values"
@@ -324,7 +348,7 @@ func stage3CLI(t *testing.T, bins binaries, baseURL string, args ...string) *exe
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, bins.cli, args...)
 	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
+	cmd.Env = append(os.Environ(), "WRAPEO_LEGACY_EXECUTION=1", "WRAPEO_URL="+baseURL, "WRAPEO_TOKEN="+token)
 	return cmd
 }
 

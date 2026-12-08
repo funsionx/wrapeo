@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { RunSummary } from '../model/records'
 
 const statusColors = {
+  queued: 'bg-neutral-status-bg text-neutral-status',
   succeeded: 'bg-succeeded-bg text-succeeded',
   running: 'bg-running-bg text-running',
   failed: 'bg-failed-bg text-failed',

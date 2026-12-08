@@ -12,7 +12,13 @@ export const Route = createFileRoute('/_admin/procedures/')({
 
 function Procedures() {
   const { rows, hasMore } = Route.useLoaderData()
+  const { canManageAgentTokens } = Route.useRouteContext()
   return (
-    <ProceduresPage search={Route.useSearch()} rows={rows} hasMore={hasMore} />
+    <ProceduresPage
+      search={Route.useSearch()}
+      rows={rows}
+      hasMore={hasMore}
+      canDelete={canManageAgentTokens}
+    />
   )
 }

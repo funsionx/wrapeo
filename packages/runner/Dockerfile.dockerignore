@@ -1,0 +1,9 @@
+*
+!go.mod
+!go.sum
+!packages/
+!packages/runner/
+!packages/runner/*.go
+!packages/runner/bootstrap.mjs
+!internal/
+!internal/**

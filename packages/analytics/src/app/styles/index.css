@@ -133,6 +133,26 @@
     @apply min-h-[41px] w-full rounded-[6px] border border-strong-line bg-surface px-[.7rem] py-[.47rem] font-[450] text-current;
   }
 
+  select:not([multiple]):is(:not([size]), [size="1"]) {
+    appearance: none;
+    padding-inline-end: 2rem;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--color-muted) 50%),
+      linear-gradient(135deg, var(--color-muted) 50%, transparent 50%);
+    background-position:
+      right 14px center,
+      right 9px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+
+  @media (forced-colors: active) {
+    select:not([multiple]):is(:not([size]), [size="1"]) {
+      appearance: auto;
+      background-image: none;
+    }
+  }
+
   input::placeholder {
     color: #596663;
   }

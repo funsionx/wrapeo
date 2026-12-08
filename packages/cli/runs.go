@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,14 +21,56 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func executeRun(ctx context.Context, client client, slug, inputFile, version string) (record runlog.Record, err error) {
+type runArguments struct {
+	slug    string
+	input   string
+	version *string
+	hint    bool
+}
+
+func parseRunArguments(args []string, hint bool) *runArguments {
+	// With the slug followed by flag/value pairs, a trailing hint has even
+	// arity. An input or version value spelled --hint stays in its pair.
+	if !hint && len(args) > 0 && len(args)%2 == 0 && args[len(args)-1] == "--hint" {
+		args = args[:len(args)-1]
+		hint = true
+	}
+	if len(args) != 3 && len(args) != 5 {
+		return nil
+	}
+	parsed := runArguments{slug: args[0], hint: hint}
+	var hasInput bool
+	for i := 1; i < len(args); i += 2 {
+		switch args[i] {
+		case "--input":
+			if hasInput {
+				return nil
+			}
+			parsed.input = args[i+1]
+			hasInput = true
+		case "--version":
+			if parsed.version != nil {
+				return nil
+			}
+			parsed.version = &args[i+1]
+		default:
+			return nil
+		}
+	}
+	if !hasInput {
+		return nil
+	}
+	return &parsed
+}
+
+func executeLegacyRun(ctx context.Context, client client, slug, inputArg, version string) (record runlog.Record, err error) {
 	ctx, finishRun := telemetry.Start(ctx, "wrapeo.run", trace.SpanKindInternal)
 	defer func() { finishRun(err == nil && record.Status == runlog.Succeeded) }()
 	timeout, err := runTimeout()
 	if err != nil {
 		return record, err
 	}
-	raw, err := readFile(inputFile, runlog.MaxValueBytes)
+	raw, err := readRunInput(inputArg)
 	if err != nil {
 		return record, err
 	}
@@ -40,6 +83,13 @@ func executeRun(ctx context.Context, client client, slug, inputFile, version str
 	finishFetch(err == nil)
 	if err != nil {
 		return record, err
+	}
+	executionSettings, err := procedure.ParseExecution(exported.Manifest)
+	if err != nil {
+		return record, err
+	}
+	if executionSettings.Runtime != procedure.RuntimeNode {
+		return record, errors.New("this runtime has retired")
 	}
 	request := runlog.Registration{
 		RunID: newRunID(), VersionID: exported.VersionID, ExecutorKind: runlog.Local,
@@ -93,6 +143,17 @@ func executeRun(ctx context.Context, client client, slug, inputFile, version str
 	return finished, nil
 }
 
+func readRunInput(value string) ([]byte, error) {
+	// Preserve existing paths, including filenames that are also valid JSON.
+	if _, err := os.Stat(value); err == nil {
+		return readFile(value, runlog.MaxValueBytes)
+	}
+	if raw := []byte(value); json.Valid(raw) {
+		return raw, nil
+	}
+	return nil, errors.New("--input must be a readable JSON file or a valid JSON value")
+}
+
 type unconfirmedRunError struct {
 	runID string
 	error
@@ -143,7 +204,7 @@ func inspectRun(ctx context.Context, client client, id string) (runlog.Record, e
 		return record, err
 	}
 	if !strings.EqualFold(record.RunID, id) || !procedure.ValidVersionID(record.VersionID) || len(record.Input) == 0 ||
-		(record.Status != runlog.Running && record.Result.Validate() != nil) {
+		(record.Status != runlog.Running && record.Status != runlog.Queued && record.Result.Validate() != nil) {
 		return record, fmt.Errorf("invalid Core inspection response for run %s", id)
 	}
 	return record, nil

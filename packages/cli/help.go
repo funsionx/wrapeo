@@ -20,7 +20,7 @@ var commands = []commandHelp{
 		"JSON array with slug, description, and version_id for each match."},
 	{"pull", "SLUG", "Download the active package into the current directory.", "pull weather-outlook",
 		"JSON receipt. The command writes wrapeo.json and main.mjs."},
-	{"run", "SLUG --input FILE [--version ID]", "Run a procedure locally with Node.js 26.", "run weather-outlook --input input.json",
+	{"run", "SLUG --input FILE_OR_JSON [--version ID]", "Run a procedure locally with Node.js 26. The input may be a file path or a JSON value. An existing file takes precedence.", `run weather-outlook --input '{"latitude":47.6062,"longitude":-122.3321,"days":3}'`,
 		"JSON run record, or a run_id receipt if Core could not confirm delivery."},
 	{"activate", "SLUG ID --expect OLD_ID", "Switch the active version if the expected version is still active.", "activate weather-outlook NEW_ID --expect OLD_ID",
 		"JSON receipt for the activated version."},
