@@ -1,9 +1,12 @@
 package main
 
 import (
+	"math"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseRunArguments(t *testing.T) {
@@ -50,5 +53,29 @@ func TestRunHelpAndArgumentDiagnostics(t *testing.T) {
 	if err := run(t.Context(), []string{"run", "example", "--input", "{}", "--unknown", "value"}); err == nil ||
 		!strings.HasPrefix(err.Error(), "Usage: wrapeo run SLUG --input FILE_OR_JSON [--version ID]") {
 		t.Fatalf("invalid flag diagnostic = %v", err)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		value string
+		delay time.Duration
+		valid bool
+	}{
+		{"", 0, false},
+		{" 5 ", 5 * time.Second, true},
+		{"0", 0, true},
+		{now.Add(3 * time.Second).Format(http.TimeFormat), 3 * time.Second, true},
+		{now.Add(-3 * time.Second).Format(http.TimeFormat), 0, true},
+		{"1.5", 0, false},
+		{"-1", 0, false},
+		{"+1", 0, false},
+		{"99999999999999999999999999", time.Duration(math.MaxInt64), true},
+	} {
+		delay, valid := parseRetryAfter(tc.value, now)
+		if delay != tc.delay || valid != tc.valid {
+			t.Errorf("Retry-After %q = %s, %v; want %s, %v", tc.value, delay, valid, tc.delay, tc.valid)
+		}
 	}
 }

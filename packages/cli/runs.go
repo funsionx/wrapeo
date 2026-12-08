@@ -154,43 +154,88 @@ func readRunInput(value string) ([]byte, error) {
 	return nil, errors.New("--input must be a readable JSON file or a valid JSON value")
 }
 
-type unconfirmedRunError struct {
-	runID string
+type runReceiptError struct {
+	runID       string
+	unconfirmed bool
 	error
 }
 
+type admissionRefusedError struct{ error }
+
 func runRequestFailure(operation, id string, err error) error {
+	var refusal *admissionRefusedError
+	if errors.As(err, &refusal) {
+		return &runReceiptError{runID: id, error: fmt.Errorf("Core did not admit run %s: %w", id, refusal.error)}
+	}
 	failure := fmt.Errorf("%s run %s: %w", operation, id, err)
 	var retryable *retryableRequestError
 	if errors.As(err, &retryable) {
-		return &unconfirmedRunError{runID: id, error: failure}
+		return &runReceiptError{runID: id, unconfirmed: true, error: failure}
 	}
 	return failure
 }
 
-// runRequest resends a saved registration or result. It never invokes Node.
+// runRequest resends a saved registration, submission, or result. It never invokes Node.
 func (c client) runRequest(ctx context.Context, timeout time.Duration, method string, body any, valid func(runlog.Record) bool, path ...string) (runlog.Record, error) {
 	const maxAttempts = 3
+	// Only the server submission endpoint can explicitly refuse admission.
+	_, submission := body.(runlog.Submission)
+	ctx, cancel := context.WithTimeout(ctx, maxAttempts*timeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if err := ctx.Err(); err != nil {
+		return runlog.Record{}, err
+	}
 	var last error
+	var ambiguous, refused bool
+attempts:
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		request, stop := context.WithTimeout(ctx, timeout)
 		var record runlog.Record
 		last = c.request(request, method, nil, body, &record, path...)
 		stop()
-		if last == nil && !valid(record) {
+		if last == nil {
+			if valid(record) {
+				return record, nil
+			}
 			last = &retryableRequestError{errors.New("invalid Core acknowledgement")}
 		}
 		var retryable *retryableRequestError
 		if !errors.As(last, &retryable) {
-			return record, last
+			refused = false
+			break
 		}
-		if attempt < maxAttempts {
-			select {
-			case <-ctx.Done():
-				return runlog.Record{}, last
-			case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
-			}
+
+		var response *coreResponseError
+		errors.As(last, &response)
+		if submission {
+			refused = response != nil && response.hasRetryAfter &&
+				(response.status == http.StatusTooManyRequests || response.status == http.StatusServiceUnavailable)
+			ambiguous = ambiguous || !refused
 		}
+		delay := time.Duration(attempt) * 100 * time.Millisecond
+		if response != nil {
+			delay = max(delay, response.retryAfter)
+		}
+		if attempt == maxAttempts || delay >= time.Until(deadline) {
+			break
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			break attempts
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if ambiguous {
+		return runlog.Record{}, &retryableRequestError{last}
+	}
+	if refused {
+		return runlog.Record{}, &admissionRefusedError{last}
 	}
 	return runlog.Record{}, last
 }

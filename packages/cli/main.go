@@ -79,11 +79,11 @@ func run(ctx context.Context, args []string) error {
 		var record runlog.Record
 		record, err = executeRun(ctx, client, runArgs.slug, runArgs.input, version)
 		result = record
-		var unconfirmed *unconfirmedRunError
-		if errors.As(err, &unconfirmed) {
+		var receipt *runReceiptError
+		if errors.As(err, &receipt) {
 			result = struct {
 				RunID string `json:"run_id"`
-			}{RunID: unconfirmed.runID}
+			}{RunID: receipt.runID}
 			executionError, err = err, nil
 		} else if err == nil && record.Status != runlog.Succeeded {
 			executionError = fmt.Errorf("run %s %s: %s", record.RunID, record.Status, record.Error.Message)

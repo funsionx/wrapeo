@@ -112,7 +112,8 @@ An empty search still returns `[]`. Common recoverable errors include a single h
 - `--input` accepts a file path or a JSON value. In a shell, quote inline JSON as one argument, for example `--input '{"days":3}'`. An existing file takes precedence if its name also parses as JSON.
 - `wrapeo inspect RUN_ID` shows the pinned version, input, and result or error.
 - `wrapeo run` prints JSON to stdout. A run marked `failed` or `unknown` also writes a diagnostic to stderr and exits with a nonzero code.
-- If acknowledgement fails after three delivery attempts, the CLI prints a receipt containing only the `run_id`. Use `inspect` to check whether Core received the submission or finished the run.
+- The CLI makes up to three submission attempts with the same run ID and input. For retryable responses, it waits at least as long as `Retry-After` specifies. It skips a retry when that delay would use up the remaining request time.
+- If Core explicitly refuses admission on every attempt, stderr reports the refusal and the CLI prints a receipt containing the `run_id`. If an attempt might have been accepted or the CLI cannot confirm its result, use `wrapeo inspect RUN_ID` before starting another run.
 - A `queued` run is waiting for capacity. A server run that may have started but lost its lease or result becomes `unknown`. Check the external service before rerunning a procedure whose first invocation may have had a side effect.
 
 Procedures receive the submitted JSON and execute in Runner. They can use public JSON HTTPS GET through `fetch` and approved credential operations through `ctx.request`. Replace old `required_env` manifests with explicit input or approved operations before migrating them. Core stores inputs and outputs in the journal, up to 1 MiB per value. [Run API](../api/openapi.yaml)

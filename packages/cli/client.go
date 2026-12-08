@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,10 +31,12 @@ type retryableRequestError struct{ error }
 func (e *retryableRequestError) Unwrap() error { return e.error }
 
 type coreResponseError struct {
-	status  int
-	method  string
-	message string
-	source  string
+	status        int
+	method        string
+	message       string
+	source        string
+	retryAfter    time.Duration
+	hasRetryAfter bool
 }
 
 func (e *coreResponseError) Error() string { return e.message }
@@ -119,20 +123,16 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 	if identityRequest && resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("Core returned HTTP %d for the authentication check", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, procedure.MaxBodyBytes+1))
-	if err != nil {
-		return &retryableRequestError{errors.New("could not read the Core response body")}
-	}
-	if len(data) > procedure.MaxBodyBytes {
-		return fmt.Errorf("Core response exceeds 8 MiB")
-	}
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, procedure.MaxBodyBytes+1))
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted {
 		var failure struct{ Error string }
 		message := fmt.Sprintf("Core returned HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
-		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
+		if readErr == nil && len(data) <= procedure.MaxBodyBytes && json.Unmarshal(data, &failure) == nil && failure.Error != "" {
 			message = fmt.Sprintf("Core returned HTTP %d: %s", resp.StatusCode, strings.ReplaceAll(failure.Error, c.token, "[redacted]"))
 		}
-		err := &coreResponseError{status: resp.StatusCode, method: method, message: message}
+		delay, validDelay := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		err := &coreResponseError{status: resp.StatusCode, method: method, message: message,
+			retryAfter: delay, hasRetryAfter: validDelay}
 		switch resp.StatusCode {
 		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
 			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
@@ -141,6 +141,16 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 			return err
 		}
 	}
+	if readErr != nil {
+		return &retryableRequestError{errors.New("could not read the Core response body")}
+	}
+	if len(data) > procedure.MaxBodyBytes {
+		err := fmt.Errorf("Core response exceeds 8 MiB")
+		if identityRequest {
+			return err
+		}
+		return &retryableRequestError{err}
+	}
 	if err := json.Unmarshal(data, result); err != nil {
 		if identityRequest {
 			return fmt.Errorf("invalid Core authentication response")
@@ -148,4 +158,22 @@ func (c client) request(ctx context.Context, method string, params url.Values, b
 		return &retryableRequestError{fmt.Errorf("decode Core response: %w", err)}
 	}
 	return nil
+}
+
+func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, false
+	}
+	if strings.Trim(value, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > uint64(math.MaxInt64/int64(time.Second)) {
+			return time.Duration(math.MaxInt64), true
+		}
+		return time.Duration(seconds) * time.Second, true
+	}
+	if date, err := http.ParseTime(value); err == nil {
+		return max(0, date.Sub(now)), true
+	}
+	return 0, false
 }

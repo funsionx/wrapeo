@@ -182,7 +182,7 @@ The agent can summarize this as “Seattle stays near 50°F, with light rain mos
 
 Publish a candidate, run it on the same input, and activate it when ready. Earlier runs retain their original version ID. [Version and history commands](docs/operations.md#update-a-procedure)
 
-Procedures use the permissions of the user running the CLI. Run code you trust. Core stores run inputs and outputs in the journal. [Execution and troubleshooting](docs/operations.md#troubleshoot-a-run)
+By default, `wrapeo run` submits the input to Core for execution in a Runner sandbox. Core stores run inputs and outputs in the journal. `WRAPEO_LEGACY_EXECUTION=1` selects local Node.js 26 on a compatible Core and runs the procedure with the CLI user’s permissions. [Execution and troubleshooting](docs/operations.md#troubleshoot-a-run)
 
 ## Documentation
 

@@ -33,9 +33,9 @@ func withFailureHint(err error, command, target string) error {
 }
 
 func recoveryStep(err error, command, target string) string {
-	var unconfirmed *unconfirmedRunError
-	if errors.As(err, &unconfirmed) {
-		return fmt.Sprintf("Check the journal with wrapeo inspect %s before starting another run.", unconfirmed.runID)
+	var receipt *runReceiptError
+	if errors.As(err, &receipt) && receipt.unconfirmed {
+		return fmt.Sprintf("Check the journal with wrapeo inspect %s before starting another run.", receipt.runID)
 	}
 	var response *coreResponseError
 	if !errors.As(err, &response) {

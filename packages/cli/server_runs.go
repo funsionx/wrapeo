@@ -68,10 +68,7 @@ func executeRun(ctx context.Context, client client, slug, inputArg, version stri
 		case <-ticker.C:
 			updated, err := client.runRequest(wait, 5*time.Second, http.MethodGet, nil, valid, "v1", "runs", record.RunID)
 			if err != nil {
-				if wait.Err() != nil {
-					err = &retryableRequestError{wait.Err()}
-				}
-				return record, runRequestFailure("confirm result for", request.RunID, err)
+				return record, runRequestFailure("confirm result for", request.RunID, &retryableRequestError{err})
 			}
 			record = updated
 		}

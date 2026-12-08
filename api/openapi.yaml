@@ -662,9 +662,21 @@ paths:
         '422':
           $ref: '#/components/responses/InvalidRunValue'
         '429':
-          description: The caller's queue quota is full. Retry after the delay in Retry-After.
+          description: The caller's queue quota is full. This submission was refused before admission.
+          headers:
+            Retry-After:
+              description: Wait at least this many seconds before retrying with the same run ID.
+              schema:
+                type: string
+                example: '5'
         '503':
-          description: The Runner API is unavailable or the global queue is full.
+          description: The Runner API is unavailable or the global queue is full. When Core sends Retry-After, this submission was refused before admission.
+          headers:
+            Retry-After:
+              description: Sent for a full global queue. Wait at least this many seconds before retrying with the same run ID.
+              schema:
+                type: string
+                example: '5'
 
   /v1/runs:
     get:
