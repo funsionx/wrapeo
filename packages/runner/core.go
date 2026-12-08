@@ -97,6 +97,23 @@ func (c *coreClient) post(ctx context.Context, path string, body any) (*http.Res
 	return c.client.Do(req)
 }
 
+func (c *coreClient) probe(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/internal/runner/readyz", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return coreStatusError(resp.StatusCode)
+	}
+	return nil
+}
+
 func (c *coreClient) claim(ctx context.Context) (*job, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()

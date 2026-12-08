@@ -193,6 +193,7 @@ func (a api) submitRun(w http.ResponseWriter, r *http.Request) {
 
 func (a api) workerHandler(token string) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /internal/runner/readyz", a.workerReady)
 	mux.HandleFunc("POST /internal/runner/claim", a.claimRun)
 	mux.HandleFunc("POST /internal/runner/{id}/start", a.startRun)
 	mux.HandleFunc("POST /internal/runner/{id}/heartbeat", a.heartbeatRun)
@@ -209,6 +210,16 @@ func (a api) workerHandler(token string) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (a api) workerReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	if err := a.store.DB.Ping(ctx); err != nil {
+		respondError(w, http.StatusServiceUnavailable, "Runner queue is unavailable")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a api) claimRun(w http.ResponseWriter, r *http.Request) {

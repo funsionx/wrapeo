@@ -48,6 +48,10 @@ func TestServerExecutionAndProcedureCredentials(t *testing.T) {
 	core, _ := bins.startCore(t, dsn, "WRAPEO_LEGACY_EXECUTION=", "WRAPEO_AGENT_ADMIN_TOKEN="+manager,
 		"WRAPEO_RUNNER_TOKEN="+worker, "WRAPEO_RUNNER_LISTEN_ADDR="+workerAddr, "WRAPEO_SECRET_KEY_FILE="+key)
 	runner := "http://" + workerAddr + "/internal/runner"
+	requireResponse(t, http.MethodGet, runner+"/readyz", "", nil, http.StatusUnauthorized)
+	requireResponse(t, http.MethodGet, runner+"/readyz", "invalid-worker-token", nil, http.StatusUnauthorized)
+	requireResponse(t, http.MethodGet, runner+"/readyz", worker, nil, http.StatusNoContent)
+	requireResponse(t, http.MethodGet, core+"/internal/runner/readyz", worker, nil, http.StatusUnauthorized)
 	manifest := `{"format_version":1,"slug":"account-summary","description":"Account example","runtime":"node26-esm",
   "input_schema":{"type":"object"},"output_schema":{"type":"object"},
   "operations":[{"name":"summary","url":"https://api.example.com/summary","secret":"$ACCOUNT_TOKEN","fields":["count"]}]}`

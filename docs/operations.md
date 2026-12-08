@@ -242,6 +242,8 @@ Set `WRAPEO_TEST_HYBRID_DATABASE_URL` to a disposable database with `vector`, `W
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` for CLI and Core to export traces and metrics over OTLP HTTP/protobuf. Compose passes the value into Core. If the collector runs on the Docker Desktop host, use `http://host.docker.internal:4318` from Core and `http://127.0.0.1:4318` from CLI. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` with full paths for separate endpoints.
 
+Runner can export `wrapeo.runner.core.last_success.age` in seconds when its environment points to an OTLP collector reachable on the Runner control network. The gauge starts after the first successful authenticated readiness check.
+
 The `wrapeo.run` trace includes the Core submission and result inspection. The journal tracks submission, start, and finish timestamps. The `wrapeo.operation.duration` histogram reports durations by operation. Run `WRAPEO_BENCHMARK=1 go test -count=1 -v ./integration -run '^TestMVPLatency$'` with `WRAPEO_TEST_DATABASE_URL` set to measure search and registration latency locally.
 
 CI bundles the tested Core and Analytics images, the company Compose bundle, and Linux and macOS CLI archives for amd64 and arm64 under the revision SHA. Tagged releases publish the images separately from the company and CLI downloads. Run `./scripts/build-cli.sh ./dist REVISION` to build CLI archives locally.

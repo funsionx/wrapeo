@@ -12,9 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
+
+	"wrapeo/internal/telemetry"
 )
 
 func main() {
@@ -56,30 +57,22 @@ func serve(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	var ready atomic.Bool
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if ctx.Err() != nil || !ready.Load() {
-			http.Error(w, "Runner is unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	health := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second}
+	defer telemetry.Setup("wrapeo-runner")()
+	var readiness readinessState
+	readiness.observeCoreAge()
+	health := &http.Server{Handler: readiness.handler(ctx), ReadHeaderTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second}
 	healthResult := make(chan error, 1)
 	go func() { healthResult <- health.Serve(listener) }()
 
 	var pool sync.WaitGroup
+	pool.Go(func() { readiness.monitor(ctx, core) })
 	pool.Go(func() {
 		previousError := ""
 		for ctx.Err() == nil {
 			probe, stopProbe := context.WithTimeout(ctx, 25*time.Second)
 			err := sandbox.check(probe)
 			stopProbe()
-			ready.Store(err == nil)
+			readiness.sandbox.Store(err == nil)
 			if err != nil && err.Error() != previousError {
 				previousError = err.Error()
 				slog.Error("Runner sandbox readiness check failed", "error", err)
@@ -99,7 +92,7 @@ func serve(parent context.Context) error {
 	})
 	service := worker{core: core, sandbox: sandbox, heartbeatInterval: 5 * time.Second}
 	for range concurrency {
-		pool.Go(func() { service.run(ctx, ready.Load) })
+		pool.Go(func() { service.run(ctx, func() bool { return readiness.isReady(time.Now()) }) })
 	}
 	slog.Info("Runner started", "listen_addr", listener.Addr().String(), "concurrency", concurrency)
 
