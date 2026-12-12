@@ -1,0 +1,356 @@
+---
+const repo = 'https://github.com/funsionx/wrapeo';
+const quickstart = `${repo}#try-locally`;
+const docs = `${repo}#documentation`;
+const operations = `${repo}/blob/main/docs/operations.md`;
+const codebase = `${repo}/blob/main/docs/development.md`;
+const example = `${repo}/tree/main/examples/weather-outlook`;
+const setup = 'make analytics-up && make cli';
+const versionId = 'fcc3e0de-d252-4779-89bf-55e557ada4af';
+const runId = '23a80def-4d13-4e22-b9f2-c771b2020ad0';
+const runInput = '{"latitude":47.6062,"longitude":-122.3321,"days":3}';
+
+const files = [
+  {
+    name: 'wrapeo.json',
+    language: 'json',
+    code: [
+      '{',
+      '  "slug": "weather-outlook",',
+      '  "description": "Fetch a multi-day weather forecast…",',
+      '  "format_version": 1,',
+      '  "runtime": "node26-esm",',
+      '  "input_schema": {',
+      '    "type": "object",',
+      '    "required": ["latitude", "longitude", "days"]',
+      '  },',
+      '  "output_schema": {',
+      '    "type": "object",',
+      '    "required": ["source", "timezone", "forecast"]',
+      '  }',
+      '}',
+    ],
+  },
+  {
+    name: 'main.mjs',
+    language: 'js',
+    code: [
+      'const origin = "https://api.weather.gov";',
+      '',
+      '// …',
+      'export async function run({latitude, longitude, days}) {',
+      '  const point = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;',
+      '  const {properties: {forecast, timeZone}} =',
+      '    await getJSON(`${origin}/points/${point}`);',
+      '  const forecastURL = new URL(forecast);',
+      '  // …',
+      '  const {properties: {periods}} = await getJSON(forecastURL);',
+      '  const daytime = periods.filter(period => period.isDaytime)',
+      '    .slice(0, days);',
+      '  // …',
+      '}',
+    ],
+  },
+];
+
+function highlight(line: string, language: string) {
+  const pattern = /("(?:[^"\\]|\\.)*"|`[^`]*`|\/\/.*|\b(?:const|export|async|function|await|new|return)\b)/g;
+  const tokens = line.split(pattern);
+  return tokens.map((token, index) => {
+    if (index % 2 === 0) return { token, className: '' };
+    if (token.startsWith('//')) return { token, className: 'comment' };
+    if (token.startsWith('"') && language === 'json' && tokens[index + 1]?.startsWith(':')) {
+      return { token, className: 'key' };
+    }
+    if (token.startsWith('"') || token.startsWith('`')) return { token, className: 'string' };
+    return { token, className: 'keyword' };
+  });
+}
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Wrapeo is an open-source catalog of versioned procedures for teams and AI agents. Publish, find, run, and inspect small programs on your own infrastructure." />
+    <meta name="theme-color" content="#111418" />
+    <link rel="icon" type="image/svg+xml" href="./wrapeo-logo.svg" />
+    <title>Wrapeo — A versioned catalog for runnable procedures</title>
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <div class="frame header-inner">
+        <a class="brand" href="./"><img src="./wrapeo-logo.svg" alt="" width="34" height="34" />Wrapeo</a>
+        <nav aria-label="Main navigation">
+          <a href="#workflow">Workflow</a>
+          <a href="#architecture">Architecture</a>
+          <a href={docs}>Docs <span aria-hidden="true">↗</span></a>
+        </nav>
+        <a class="repo-link" href={repo}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.8c0-1 .1-1.4-.5-2 2.8-.3 5.7-1.4 5.7-6.2 0-1.4-.5-2.5-1.3-3.4.1-.4.6-1.7-.2-3.5 0 0-1.1-.4-3.7 1.3a13 13 0 0 0-6 0C6.4 2.7 5.3 3.1 5.3 3.1c-.8 1.8-.3 3.1-.2 3.5A5 5 0 0 0 3.8 10c0 4.8 2.9 5.9 5.7 6.2-.5.5-.6 1.1-.5 2V22"/></svg>
+          GitHub
+        </a>
+      </div>
+    </header>
+
+    <main id="content">
+      <section class="frame hero" aria-labelledby="hero-heading">
+        <div class="pitch">
+          <div class="intro">
+            <a class="badge" href={`${repo}/blob/main/LICENSE`}>Open source <span aria-hidden="true">/</span> MIT</a>
+            <h1 id="hero-heading">A versioned catalog for runnable procedures.</h1>
+            <p>Give your team and AI agents one place to publish, find, and run small programs. Every run records the version, input, and result.</p>
+          </div>
+          <div class="get-started">
+            <div class="install">
+              <code id="setup-command">{setup}</code>
+              <button type="button" class="copy" aria-label="Copy setup command" data-copy="setup-command" hidden>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+                <span>Copy</span>
+              </button>
+            </div>
+            <p class="requirements">From a <a href={repo}>Wrapeo checkout</a> with Docker Compose, Go, and OpenSSL.</p>
+            <p class="sr-only" role="status" id="copy-status"></p>
+            <div class="actions">
+              <a class="button primary" href={quickstart}>Quickstart <span aria-hidden="true">↗</span></a>
+              <a class="button secondary" href={repo} aria-label="Star Wrapeo on GitHub"> <span aria-hidden="true">☆</span> Star on GitHub</a>
+            </div>
+          </div>
+        </div>
+
+        <figure class="specimen">
+          <div class="workspace">
+            <div class="workspace-title">
+              <a href={example}>examples<span>/</span>weather-outlook</a>
+              <span>Package excerpt</span>
+            </div>
+            <div class="panes">
+              <div class="editor">
+                <div class="tabs" data-tabs hidden>
+                  {files.map((file, index) => <button type="button" id={`tab-${index}`}>{file.name}</button>)}
+                </div>
+                {files.map((file, index) => (
+                  <div id={`file-${index}`} class="file">
+                    <div class="file-label">{file.name}</div>
+                    <div class="file-code" tabindex="0" aria-label={`Excerpt from ${file.name}`}>
+                      <pre><code>{file.code.map((line, lineNumber) => (
+                        <span class="code-line"><span class="line-no" aria-hidden="true">{lineNumber + 1}</span>{highlight(line, file.language).map(({ token, className }) => <span class={className}>{token}</span>)}{'\n'}</span>
+                      ))}</code></pre>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div class="terminal">
+                <div class="terminal-title"><span>Terminal</span><span>Recorded output excerpts</span></div>
+                <div class="terminal-body" tabindex="0" aria-label="Recorded Wrapeo command output">
+                  <pre><code><span class="prompt">$</span> wrapeo find <span class="string">"weather forecast"</span>{'\n'}[&#123;<span class="key">"slug"</span>: <span class="string">"weather-outlook"</span>&#125;]{'\n\n'}<span class="prompt">$</span> wrapeo run weather-outlook --input \
+  <span class="string">'{runInput}'</span>{'\n'}&#123;{'\n'}  <span class="key">"run_id"</span>: <span class="string">"{runId}"</span>,{'\n'}  <span class="key">"status"</span>: <span class="success">"succeeded"</span>{'\n'}&#125;</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption>One package, two files. <a href={`${repo}#follow-the-json`}>See the full Seattle run <span aria-hidden="true">↗</span></a></figcaption>
+        </figure>
+      </section>
+
+      <section class="frame ruled why" aria-labelledby="why-heading">
+        <h2 id="why-heading">Give useful scripts a shared home.</h2>
+        <div class="compare">
+          <div>
+            <h3>Scattered scripts and prompts</h3>
+            <p>A script lives in a checkout, a chat, or a prompt. The next person has to find a copy, work out its inputs, and remember which copy they ran.</p>
+          </div>
+          <div class="shared">
+            <h3>A shared Wrapeo catalog</h3>
+            <p>Describe a procedure once and give it typed inputs. Teammates and agents can find it by what it does, then look up the exact version and result of a run.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="workflow" class="ruled band" aria-labelledby="workflow-heading">
+        <div class="frame">
+          <div class="section-heading">
+            <h2 id="workflow-heading">From package to run record.</h2>
+            <p>Follow one procedure through the CLI after connecting it to Core.</p>
+          </div>
+          <ol class="steps">
+            <li>
+              <span class="step-number" aria-hidden="true">01</span>
+              <h3>Publish</h3>
+              <p>Upload the manifest and JavaScript. Core returns a version ID and content digest.</p>
+              <pre tabindex="0"><code><span class="prompt">$</span> wrapeo publish \
+  ./examples/weather-outlook</code></pre>
+            </li>
+            <li>
+              <span class="step-number" aria-hidden="true">02</span>
+              <h3>Find &amp; run</h3>
+              <p>Search by description and send the Seattle input to the selected procedure.</p>
+              <pre tabindex="0"><code><span class="prompt">$</span> wrapeo find "weather forecast"
+<span class="prompt">$</span> wrapeo run weather-outlook \
+  --input examples/weather-outlook/input.json</code></pre>
+            </li>
+            <li>
+              <span class="step-number" aria-hidden="true">03</span>
+              <h3>Inspect</h3>
+              <p>Retrieve the pinned version, inputs, and result or error by run ID.</p>
+              <pre tabindex="0"><code><span class="prompt">$</span> wrapeo inspect \
+  {runId}</code></pre>
+            </li>
+          </ol>
+          <p class="result"><strong>Recorded result</strong><span>Three Seattle daytime forecasts. Highs of 49°F, 52°F, and 50°F, with the highest chance of rain on Monday.</span></p>
+        </div>
+      </section>
+
+      <section id="architecture" class="frame ruled architecture" aria-labelledby="architecture-heading">
+        <div class="section-heading">
+          <h2 id="architecture-heading">Runs on your infrastructure.</h2>
+          <p>Agents need a shell and the CLI. Core holds the catalog and run history. Runner executes each job in a fresh sandbox.</p>
+        </div>
+        <figure class="system">
+          <div class="system-track">
+            <div class="node actor">
+              <strong>Team or AI agent</strong>
+              <span>Wrapeo CLI</span>
+            </div>
+            <div class="edge public-edge"><span>HTTPS</span><span class="arrow" aria-hidden="true"></span></div>
+            <div class="node core">
+              <strong>Core</strong>
+              <span>Catalog, queue, run journal</span>
+              <div class="database"><strong>PostgreSQL</strong><span>pgvector for optional hybrid search</span></div>
+            </div>
+            <div class="edge runner-edge"><span>Private Core API</span><span class="arrow" aria-hidden="true"></span></div>
+            <div class="node runner">
+              <strong>Runner</strong>
+              <span>gVisor sandbox · Node.js 26</span>
+            </div>
+            <div class="edge analytics-edge"><span>Core API<br />PostgreSQL views</span><span class="arrow" aria-hidden="true"></span></div>
+            <div class="node analytics">
+              <strong>Analytics</strong>
+              <span>Inspect runs, manage credentials</span>
+            </div>
+          </div>
+          <figcaption><a href={codebase}>Read the codebase guide <span aria-hidden="true">↗</span></a></figcaption>
+        </figure>
+      </section>
+
+      <section class="frame ruled features" aria-labelledby="features-heading">
+        <h2 id="features-heading">Built for reuse and review.</h2>
+        <div class="bento">
+          <article class="feature package">
+            <h3>Two files define a procedure</h3>
+            <p>Declare inputs and outputs with JSON Schema in <code>wrapeo.json</code>. Export the JavaScript function from <code>main.mjs</code>. Wrapeo validates both sides of the run.</p>
+            <a href={example}>Browse the example <span aria-hidden="true">↗</span></a>
+          </article>
+          <article class="feature search">
+            <h3>Find it by what it does</h3>
+            <p>Search procedure names and descriptions. Add embeddings and pgvector to combine lexical and semantic search.</p>
+            <a href={`${operations}#hybrid-search`}>Hybrid search setup <span aria-hidden="true">↗</span></a>
+          </article>
+          <article class="feature history">
+            <h3>Pin the version, keep the receipt</h3>
+            <p>Run a candidate before activating it. Earlier journal entries keep the original version ID and the output or error.</p>
+            <div class="version-sample"><span>version_id</span><code>{versionId}</code></div>
+            <a href={`${operations}#update-a-procedure`}>Version and history commands <span aria-hidden="true">↗</span></a>
+          </article>
+          <article class="feature execution">
+            <h3>A fresh sandbox for every job</h3>
+            <p>Runner executes procedures in Node.js 26 on gVisor. Use Analytics to inspect runs and manage procedure credentials.</p>
+            <a href={`${operations}#troubleshoot-a-run`}>Execution and troubleshooting <span aria-hidden="true">↗</span></a>
+          </article>
+        </div>
+      </section>
+    </main>
+    <footer class="ruled">
+      <div class="frame footer-inner">
+        <a class="brand" href="./"><img src="./wrapeo-logo.svg" alt="" width="34" height="34" />Wrapeo</a>
+        <nav aria-label="Project links">
+          <a href={repo}>Source</a>
+          <a href={docs}>Docs</a>
+          <a href={codebase}>Contribute</a>
+          <a href={`${repo}/releases`}>Releases</a>
+          <a href={`${repo}/tree/main/deploy/company`}>Self-hosting</a>
+          <a href={`${repo}/issues`}>Issues</a>
+          <a href={`${repo}/blob/main/LICENSE`}>MIT license</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
+
+<script>
+  const tabs = document.querySelector<HTMLElement>('[data-tabs]');
+  if (tabs) {
+    const buttons = Array.from(tabs.querySelectorAll('button'));
+    const panels = buttons.map((_, index) => document.getElementById(`file-${index}`));
+
+    function selectTab(selectedIndex: number) {
+      buttons.forEach((button, index) => {
+        const selected = index === selectedIndex;
+        button.setAttribute('aria-selected', String(selected));
+        button.tabIndex = selected ? 0 : -1;
+        const panel = panels[index];
+        if (panel) panel.hidden = !selected;
+      });
+    }
+
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Weather outlook package files');
+    buttons.forEach((button, index) => {
+      button.setAttribute('role', 'tab');
+      const panel = panels[index];
+      if (panel) {
+        button.setAttribute('aria-controls', panel.id);
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', button.id);
+        panel.querySelector<HTMLElement>('.file-label')?.setAttribute('hidden', '');
+      }
+
+      button.addEventListener('click', () => selectTab(index));
+      button.addEventListener('keydown', (event) => {
+        const destinations: Record<string, number> = {
+          ArrowLeft: (index + buttons.length - 1) % buttons.length,
+          ArrowRight: (index + 1) % buttons.length,
+          Home: 0,
+          End: buttons.length - 1,
+        };
+        const target = destinations[event.key];
+        if (target === undefined) return;
+        event.preventDefault();
+        selectTab(target);
+        buttons[target].focus();
+      });
+    });
+    selectTab(0);
+    tabs.hidden = false;
+  }
+
+  const copy = document.querySelector<HTMLButtonElement>('[data-copy]');
+  const command = document.getElementById(copy?.dataset.copy ?? '');
+  const status = document.getElementById('copy-status');
+  if (copy && command && status) {
+    copy.hidden = false;
+    copy.addEventListener('click', async () => {
+      status.textContent = '';
+      try {
+        await navigator.clipboard.writeText(command.textContent ?? '');
+        copy.classList.add('copied');
+        const label = copy.querySelector('span');
+        if (label) label.textContent = 'Copied';
+        copy.setAttribute('aria-label', 'Setup command copied');
+        status.textContent = 'Setup command copied.';
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(command);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        status.textContent = 'Command selected. Use your keyboard or menu to copy it.';
+      }
+    });
+  }
+</script>
+
+<style is:global>
+  @import "../site.css";
+</style>
